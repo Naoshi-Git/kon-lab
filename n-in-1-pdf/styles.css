@@ -300,6 +300,46 @@
   transform-origin: top center;
 }
 
+.preview-container.is-2col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: start;
+  justify-items: center;
+  gap: 28px 24px;
+  max-width: 1360px;
+}
+
+.preview-container.is-2col .t3-empty-canvas,
+.preview-container.is-2col .n1-doc-divider {
+  grid-column: 1 / -1;
+}
+
+.preview-container.is-2col .n1-doc-divider {
+  width: 100%;
+  margin-bottom: -8px;
+}
+
+.preview-container.is-2col .sheet-wrapper {
+  width: 100%;
+  max-width: 640px;
+  align-items: stretch;
+}
+
+.preview-container.is-2col .sheet {
+  width: 100% !important;
+  height: auto !important;
+  aspect-ratio: var(--sheet-aspect, 210 / 297);
+}
+
+.n1-preview-cols-seg {
+  height: 28px;
+}
+.n1-preview-cols-seg .t3-seg-btn {
+  padding: 0 9px;
+  font-size: 11.5px;
+  font-weight: 600;
+}
+
 .n1-empty-actions {
   display: flex;
   align-items: center;
@@ -320,6 +360,8 @@
   align-items: flex-start;
   gap: 6px;
   scroll-margin-top: 20px;
+  content-visibility: auto;
+  contain-intrinsic-size: 640px 905px;
 }
 
 .sheet-wrapper.sheet-flash .sheet {
@@ -387,17 +429,20 @@
   position: absolute;
   inset: 0;
   background: rgba(12, 12, 14, 0.42);
+  -webkit-backdrop-filter: blur(1.5px);
   backdrop-filter: blur(1.5px);
   display: flex;
   align-items: center;
   justify-content: center;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.15s ease;
   z-index: 5;
 }
 .slot:hover .slot-overlay,
 .slot:focus-within .slot-overlay {
   opacity: 1;
+  pointer-events: auto;
 }
 
 .slot.is-loading {
@@ -541,6 +586,7 @@
   position: fixed;
   inset: 0;
   background: var(--t3-overlay-bg);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 9999;
   display: flex;
@@ -1180,6 +1226,11 @@
   color: var(--t3-text-muted);
   border: 1px solid var(--t3-border);
 }
+.n1-exp-pill.is-order {
+  background: var(--t3-accent-soft);
+  color: var(--t3-accent);
+  font-family: var(--t3-font-mono);
+}
 .n1-exp-pill.is-source {
   background: rgba(14, 116, 144, 0.11);
   color: #0e7490;
@@ -1234,6 +1285,14 @@
 .n1-exp-row:hover .n1-exp-actions,
 .n1-exp-row:focus-within .n1-exp-actions {
   display: inline-flex;
+}
+@media (hover: none), (pointer: coarse) {
+  .n1-exp-actions {
+    display: inline-flex;
+  }
+  .n1-exp-meta.hide-on-hover {
+    display: none;
+  }
 }
 .n1-exp-row:hover .n1-exp-meta.hide-on-hover {
   display: none;
@@ -1362,7 +1421,9 @@
 }
 
 .loading-cancel-btn:hover {
+  background: rgba(220, 38, 38, 0.1);
   background: color-mix(in srgb, var(--t3-danger, #dc2626) 10%, var(--t3-surface));
+  border-color: rgba(220, 38, 38, 0.45);
   border-color: color-mix(in srgb, var(--t3-danger, #dc2626) 45%, var(--t3-border));
   color: var(--t3-danger, #dc2626);
 }

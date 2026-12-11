@@ -644,6 +644,7 @@
   border: 2px dashed var(--t3-accent);
   border-radius: var(--t3-radius-xl);
   background: var(--t3-backdrop);
+  -webkit-backdrop-filter: blur(6px);
   backdrop-filter: blur(6px);
   display: none;
   align-items: center;
@@ -727,15 +728,17 @@
 /* Compact Floating Tool Settings Popover (T3 top-right style) */
 .t3-floating-popover {
   position: fixed;
-  top: calc(var(--t3-header-h) + 8px);
+  top: calc(var(--t3-topbar-h, 52px) + 8px);
   right: var(--t3-popover-right, 14px);
   width: 292px;
   max-width: calc(100vw - var(--t3-popover-right, 14px) - 14px);
-  max-height: calc(100vh - var(--t3-header-h) - 24px);
+  max-height: calc(100vh - var(--t3-topbar-h, 52px) - 24px);
+  max-height: calc(100dvh - var(--t3-topbar-h, 52px) - 24px);
   display: flex;
   flex-direction: column;
   border-radius: 14px;
   border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
   background: color-mix(in srgb, var(--t3-surface) 92%, transparent);
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
@@ -922,6 +925,7 @@
   position: fixed;
   inset: 0;
   background: var(--t3-overlay-bg);
+  -webkit-backdrop-filter: blur(4px);
   backdrop-filter: blur(4px);
   z-index: 980;
   display: none;
@@ -966,6 +970,7 @@
   flex-direction: column;
   gap: 14px;
   max-height: min(74vh, 560px);
+  max-height: min(74dvh, 560px);
   overflow-y: auto;
 }
 

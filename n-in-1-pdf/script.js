@@ -23,6 +23,7 @@
   const LEGACY_LAST_FILE_CACHE_KEY = 'n1pdf-last-file';
   const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
 
+  const PDFJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
   const PREVIEW_MAX_WIDTH = 800;
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
@@ -55,6 +56,7 @@
   let dividerMode = 'none';
   let pageRangeStr = '';
   let uiZoom = 1.0;
+  let previewCols = 1;
   let cacheStatusText = '待機中';
 
   // LRU Bitmap Cache & Render Lifecycle
@@ -94,6 +96,7 @@
   const explorerTreeEl = document.getElementById('explorer-tree');
   const explorerFooterHint = document.getElementById('explorer-footer-hint');
   const btnRestoreAll = document.getElementById('btn-restore-all');
+  const previewColsSeg = document.getElementById('preview-cols-seg');
 
   const nPresetGroup = document.getElementById('n-preset-group');
   const paperSizeSelect = document.getElementById('paper-size');
@@ -207,7 +210,7 @@
         globalPaddingMm,
         cellGapMm,
         dividerMode,
-        pageRangeStr
+        previewCols
       }));
     } catch (_) {
       // ignore storage errors
@@ -230,7 +233,7 @@
       if (Number.isFinite(s.globalPaddingMm)) globalPaddingMm = clamp(parseInt(s.globalPaddingMm, 10), 0, 50);
       if (Number.isFinite(s.cellGapMm)) cellGapMm = clamp(parseInt(s.cellGapMm, 10), 0, 30);
       if (typeof s.dividerMode === 'string') dividerMode = s.dividerMode;
-      if (typeof s.pageRangeStr === 'string') pageRangeStr = s.pageRangeStr;
+      if (s.previewCols === 1 || s.previewCols === 2) previewCols = s.previewCols;
     } catch (_) {
       // ignore parse errors
     }
@@ -251,6 +254,18 @@
     zoomScaleInput.value = globalScale.toFixed(2);
     pageRangeInput.value = pageRangeStr;
     dividerSelect.value = dividerMode;
+    syncPreviewColsUI();
+  }
+
+  function syncPreviewColsUI() {
+    if (previewContainer) {
+      previewContainer.classList.toggle('is-2col', previewCols === 2);
+    }
+    if (previewColsSeg) {
+      previewColsSeg.querySelectorAll('[data-preview-cols]').forEach((btn) => {
+        btn.classList.toggle('active', parseInt(btn.dataset.previewCols, 10) === previewCols);
+      });
+    }
   }
 
   function syncPresetPills() {
@@ -459,7 +474,7 @@
       files: documents.map((d) => ({
         name: d.name,
         size: d.buffer.byteLength,
-        buffer: d.buffer.slice(0)
+        buffer: d.buffer
       })),
       savedAt: Date.now()
     };
@@ -494,6 +509,9 @@
     documents = [];
     sourcePool.clear();
     selectedKey = '';
+    pageRangeStr = '';
+    if (pageRangeInput) pageRangeInput.value = '';
+    saveSettings();
     clearPageCache();
 
     const destroyed = new Set();
@@ -536,6 +554,10 @@
   // Loading PDF Buffers (Multi-PDF Append)
   async function loadPdfEntries(entries, opts = {}) {
     if (!entries || entries.length === 0) return;
+    if (typeof window.pdfjsLib === 'undefined') {
+      notify('PDF.js ライブラリの読み込みに失敗しました。通信環境をご確認のうえ再読み込みしてください。', 'error');
+      return;
+    }
     const myLoadToken = ++loadToken;
     renderToken++;
     let cancelled = false;
@@ -571,8 +593,13 @@
           name,
           (i / entries.length) * 100
         );
-        const keptBuffer = buffer.slice(0);
-        currentLoadingTask = pdfjsLib.getDocument({ data: keptBuffer.slice(0) });
+        const keptBuffer = buffer;
+        currentLoadingTask = pdfjsLib.getDocument({
+          data: new Uint8Array(keptBuffer.slice(0)),
+          cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
+          cMapPacked: true,
+          standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`
+        });
         const pdfDoc = await currentLoadingTask.promise;
         currentLoadingTask = null;
 
@@ -600,12 +627,16 @@
       if (opts.fromCache) {
         const totalBytes = documents.reduce((acc, d) => acc + d.size, 0);
         cacheStatusText = `復元済 (${formatBytes(totalBytes)})`;
-      } else {
-        await persistDocumentsToCache();
       }
 
       updateActionButtonsState();
       await renderLayout();
+
+      if (!opts.fromCache) {
+        persistDocumentsToCache()
+          .then(() => updateSummaryUI(computeAllDocuments()))
+          .catch(() => {});
+      }
 
       if (opts.fromCache) {
         notify(
@@ -675,7 +706,19 @@
         onTreeChanged: () => refreshExplorer(computeAllDocuments()),
         onSelect: (key, selector) => {
           selectedKey = key;
-          refreshExplorer(computeAllDocuments());
+          if (explorerTreeEl) {
+            explorerTreeEl.querySelectorAll('.n1-exp-row.is-selected').forEach((el) => el.classList.remove('is-selected'));
+            let targetRow = null;
+            if (key.startsWith('doc:')) {
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-doc[data-doc-id="${key.slice(4)}"]`);
+            } else if (key.startsWith('sheet:')) {
+              const parts = key.split(':');
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-sheet[data-doc-id="${parts[1]}"][data-sheet-idx="${parts[2]}"]`);
+            } else if (key.startsWith('item:')) {
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-item[data-item-uid="${key.slice(5)}"]`);
+            }
+            if (targetRow) targetRow.classList.add('is-selected');
+          }
           if (selector) scrollToPreviewTarget(selector);
         },
         onMoveDoc: async (fromIdx, toIdx, pos) => {
@@ -927,16 +970,17 @@
     notify(`プリセット「${name}」を削除しました`, 'info');
   }
 
-  // Decode uncached pages across all documents
-  async function ensurePagesCached(tasks, myToken) {
+  // Decode uncached pages across all documents (bounded concurrency for eager & lazy passes)
+  async function ensurePagesCached(tasks, myToken, totalActivePages = 0) {
     const uncached = tasks.filter(({ doc, pageIndex }) => !pageBitmapCache.has(getCacheKey(doc.id, pageIndex)));
     if (uncached.length === 0) {
       if (myToken === renderToken) hideLoading();
       return true;
     }
 
-    showLoading(uncached.length, 'プレビューを描画中...', {
-      unit: 'ページ',
+    const totalNote = totalActivePages > uncached.length ? `（全${totalActivePages}頁中の先頭）` : '';
+    showLoading(uncached.length, `先頭プレビューを生成中...${totalNote}`, {
+      unit: '頁',
       onCancel: () => {
         renderToken++;
         hideLoading();
@@ -953,7 +997,7 @@
         try { await getCachedPageBitmap(doc, pageIndex); }
         catch (err) { console.error(`Doc ${doc.name} page ${pageIndex + 1} render error:`, err); }
         completed++;
-        if (myToken === renderToken) updateLoadingProgress(completed, uncached.length, 'ページ');
+        if (myToken === renderToken) updateLoadingProgress(completed, uncached.length, '頁');
       }
     }
 
@@ -968,7 +1012,23 @@
     return false;
   }
 
-  async function hydrateLazyImage(img, myToken) {
+  const lazyQueue = [];
+  let lazyActiveCount = 0;
+  const LAZY_CONCURRENCY = 3;
+
+  function pumpLazyQueue() {
+    while (lazyActiveCount < LAZY_CONCURRENCY && lazyQueue.length > 0) {
+      const job = lazyQueue.shift();
+      if (!job || job.myToken !== renderToken) continue;
+      lazyActiveCount++;
+      runLazyJob(job).finally(() => {
+        lazyActiveCount--;
+        pumpLazyQueue();
+      });
+    }
+  }
+
+  async function runLazyJob({ img, myToken }) {
     if (myToken !== renderToken || img.dataset.loaded === '1') return;
     const docId = img.dataset.docId || '';
     const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
@@ -984,6 +1044,12 @@
       img.dataset.loaded = '0';
       console.error(`Lazy doc ${doc.name} page ${pageIndex + 1} render error:`, err);
     }
+  }
+
+  function hydrateLazyImage(img, myToken) {
+    if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    lazyQueue.push({ img, myToken });
+    pumpLazyQueue();
   }
 
   // Render Preview Layout + Explorer
@@ -1023,7 +1089,7 @@
 
     const eagerLimit = Math.max(gridCols * gridRows * 2, INITIAL_EAGER_PAGES);
     const eagerTasks = decodeTasks.slice(0, eagerLimit);
-    const ok = await ensurePagesCached(eagerTasks, myToken);
+    const ok = await ensurePagesCached(eagerTasks, myToken, decodeTasks.length);
     if (!ok || myToken !== renderToken) return;
 
     const cols = gridCols;
@@ -1033,6 +1099,7 @@
     const paper = PAPER_SIZES[paperSize] || PAPER_SIZES.A4;
     const physicalW = orientation === 'Portrait' ? Math.min(paper.wMm, paper.hMm) : Math.max(paper.wMm, paper.hMm);
     const physicalH = orientation === 'Portrait' ? Math.max(paper.wMm, paper.hMm) : Math.min(paper.wMm, paper.hMm);
+    previewContainer.style.setProperty('--sheet-aspect', `${physicalW} / ${physicalH}`);
 
     const sheetVisualWidth = 640;
     const sheetVisualHeight = sheetVisualWidth * (physicalH / physicalW);
@@ -1092,10 +1159,14 @@
             ? (s % 2 === 0 ? '表面 · 左とじ代' : '裏面 · 右とじ代')
             : (s % 2 === 0 ? '表面 · 上とじ代' : '裏面 · 下とじ代'))
           : oriLabel;
+        const origNo = sheet.originalSheetNo || (sheet.sheetIndexInDoc + 1);
+        const reorderedNote = origNo !== sheet.sheetIndexInDoc + 1 ? ` · 元シート ${origNo}` : '';
         const leftSpan = document.createElement('span');
         leftSpan.textContent = documents.length > 1
-          ? `シート ${s + 1} / ${totalGlobalSheets}（${doc.name} #${sheet.sheetIndexInDoc + 1}）`
-          : `シート ${s + 1} / ${totalGlobalSheets}`;
+          ? `シート ${s + 1} / ${totalGlobalSheets}（${doc.name} #${sheet.sheetIndexInDoc + 1}${reorderedNote}）`
+          : (origNo !== sheet.sheetIndexInDoc + 1
+            ? `出力 #${s + 1} / ${totalGlobalSheets}（元シート ${origNo}）`
+            : `シート ${s + 1} / ${totalGlobalSheets}`);
         const rightSpan = document.createElement('span');
         rightSpan.textContent = sideLabel;
         metaEl.append(leftSpan, rightSpan);
@@ -1168,6 +1239,7 @@
               const cached = pageBitmapCache.get(getCacheKey(srcId, slotItem.pageIndex));
               const img = document.createElement('img');
               img.className = 'page-preview-img';
+              img.decoding = 'async';
               img.alt = `${srcName} ページ ${slotItem.pageIndex + 1}`;
               img.style.transform = `scale(${globalScale})`;
               if (cached && cached.url) {
@@ -1267,9 +1339,12 @@
     }
   }
 
-  // Vector-preserving Multi-PDF Export via pdf-lib (No cross-PDF sheet mixing)
+  // Vector-preserving Multi-PDF Export via pdf-lib
   async function createFinalPdfBlob() {
     if (documents.length === 0) return null;
+    if (!window.PDFLib) {
+      throw new Error('pdf-lib ライブラリの読み込みに失敗しました。再読み込みしてやり直してください。');
+    }
 
     const { PDFDocument, rgb } = window.PDFLib;
     const finalDoc = await PDFDocument.create();
@@ -1355,7 +1430,7 @@
       await new Promise((r) => setTimeout(r, 0));
       checkExportCancelled();
 
-      const srcDoc = await PDFDocument.load(srcEntry.buffer.slice(0));
+      const srcDoc = await PDFDocument.load(new Uint8Array(srcEntry.buffer));
       checkExportCancelled();
 
       const srcPages = [];
@@ -1541,16 +1616,25 @@
 
   async function generatePrintPdf() {
     if (documents.length === 0 || isExporting) return;
+    // Open tab synchronously inside user gesture so Safari/Firefox do not block it
+    const printWin = window.open('', '_blank');
     setExportBusy(true);
     startExportLoading('印刷用PDFを生成中...');
     try {
       const blob = await createFinalPdfBlob();
       if (!blob) throw new Error('出力するページがありません。');
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (printWin && !printWin.closed) {
+        printWin.location.href = url;
+      } else {
+        window.open(url, '_blank');
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
       notify('印刷用PDFを別タブで開きました', 'success');
     } catch (err) {
+      if (printWin && !printWin.closed) {
+        try { printWin.close(); } catch (_) {}
+      }
       if (err && err.isCancel) {
         notify('印刷用PDFの生成を中止しました', 'info');
       } else {
@@ -1590,6 +1674,9 @@
   }
 
   function init() {
+    if (typeof window.pdfjsLib !== 'undefined') {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
+    }
     restoreSettings();
     syncAllControlsFromState();
     updateActionButtonsState();
@@ -1618,10 +1705,15 @@
     });
 
     if (explorerSearchInput) {
+      let searchDebounce = null;
       explorerSearchInput.addEventListener('input', () => {
         explorerSearchQuery = explorerSearchInput.value;
         if (btnExplorerSearchClear) btnExplorerSearchClear.classList.toggle('hidden', !explorerSearchQuery);
-        refreshExplorer(computeAllDocuments());
+        if (searchDebounce) clearTimeout(searchDebounce);
+        searchDebounce = setTimeout(() => {
+          searchDebounce = null;
+          refreshExplorer(computeAllDocuments());
+        }, 140);
       });
     }
     if (btnExplorerSearchClear) {
@@ -1648,6 +1740,18 @@
       });
     }
 
+    if (previewColsSeg) {
+      previewColsSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-preview-cols]');
+        if (!btn) return;
+        const nextCols = parseInt(btn.dataset.previewCols, 10) === 2 ? 2 : 1;
+        if (nextCols !== previewCols) {
+          previewCols = nextCols;
+          saveSettings();
+          syncPreviewColsUI();
+        }
+      });
+    }
     btnZoomIn.addEventListener('click', () => { uiZoom = clamp(Number((uiZoom + 0.1).toFixed(2)), 0.3, 3.0); updateUIZoom(); });
     btnZoomOut.addEventListener('click', () => { uiZoom = clamp(Number((uiZoom - 0.1).toFixed(2)), 0.3, 3.0); updateUIZoom(); });
     previewZoomLevel.addEventListener('click', () => { uiZoom = 1.0; updateUIZoom(); });

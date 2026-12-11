@@ -1,11 +1,11 @@
 /* ==========================================================================
-   Web Tools Unified T3 Design System v2.3.0
+   Web Tools Unified T3 Design System v2.5.0
    Layered Architecture: tokens -> base -> layout -> components -> app
    ========================================================================== */
 
 @layer tokens, base, layout, components, app;
 
-@import url('./css/tokens.css') layer(tokens);
-@import url('./css/base.css') layer(base);
-@import url('./css/layout.css') layer(layout);
-@import url('./css/components.css') layer(components);
+@import url('./css/tokens.css?v=2.5.0') layer(tokens);
+@import url('./css/base.css?v=2.5.0') layer(base);
+@import url('./css/layout.css?v=2.5.0') layer(layout);
+@import url('./css/components.css?v=2.5.0') layer(components);
