@@ -338,7 +338,8 @@ code {
   color: var(--t3-text-muted);
 }
 
-.t3-search-wrap .t3-kbd {
+.t3-search-wrap .t3-kbd,
+.t3-search-wrap .t3-search-kbd {
   position: absolute;
   right: 7px;
   pointer-events: none;
@@ -1056,9 +1057,11 @@ code {
    Docked Right Side Tab Drawer, Settings Modal, Clean Empty Canvas
    ========================================================================== */
 
-/* Sidebar horizontal resize handle */
-.t3-sidebar {
-  position: relative;
+/* Sidebar horizontal resize handle (keep position:fixed on mobile <=860px!) */
+@media (min-width: 861px) {
+  .t3-sidebar {
+    position: relative;
+  }
 }
 
 .t3-sidebar.resizing {
@@ -1099,6 +1102,9 @@ code {
 }
 
 @media (max-width: 860px) {
+  .t3-sidebar {
+    position: fixed;
+  }
   .t3-sidebar-resizer {
     display: none;
   }
@@ -1162,7 +1168,7 @@ code {
 .t3-floating-popover {
   position: fixed;
   top: calc(var(--t3-header-h) + 8px);
-  right: 14px;
+  right: var(--t3-popover-right, 14px);
   width: 292px;
   max-width: calc(100vw - 28px);
   max-height: calc(100vh - var(--t3-header-h) - 24px);
@@ -1179,7 +1185,7 @@ code {
   transform: translateY(-6px) scale(0.985);
   pointer-events: none;
   visibility: hidden;
-  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.2, 0, 0, 1), visibility 0.14s;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.2, 0, 0, 1), visibility 0.14s, right 0.18s ease;
 }
 
 .t3-floating-popover.open {
@@ -1537,4 +1543,241 @@ code {
   font-size: 11.5px;
   color: var(--t3-text-muted);
   font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   v2.2.0 Unified Design System:
+   - Monochrome Solid Brand/App Icons
+   - Pixel-Aligned Steppers & Units across all apps
+   - Settings Modal canonical row layout
+   - Unified `?` Beginner Help Tooltip System
+   ========================================================================== */
+
+/* Monochrome SVG brand & app icons */
+.t3-brand-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  display: block;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+[data-theme="dark"] .t3-brand-icon,
+[data-theme="dark"] .t3-app-icon-img {
+  border-color: rgba(255, 255, 255, 0.16);
+}
+
+.t3-app-icon-img {
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  display: block;
+  flex-shrink: 0;
+  border: 1px solid transparent;
+}
+
+/* Unified Pixel-Aligned Steppers & Popover Rows (zero per-app patches) */
+.t3-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 34px;
+  padding: 3px 0;
+}
+
+.t3-pop-row-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--t3-text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.t3-pop-ctrl {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.t3-stepper-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.t3-stepper,
+.t3-pop-row .t3-stepper {
+  display: inline-flex;
+  align-items: center;
+  width: 108px;
+  height: 28px;
+  border-radius: var(--t3-radius-md);
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  overflow: hidden;
+  box-shadow: var(--t3-shadow-xs);
+  flex-shrink: 0;
+}
+
+.t3-stepper-btn,
+.t3-pop-row .t3-stepper button {
+  width: 28px;
+  height: 100%;
+  flex: 0 0 28px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--t3-text-secondary);
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background-color 0.1s, color 0.1s;
+}
+
+.t3-stepper-btn:hover,
+.t3-pop-row .t3-stepper button:hover {
+  background: var(--t3-surface-hover);
+  color: var(--t3-text);
+}
+
+.t3-stepper input[type="number"],
+.t3-pop-row .t3-stepper input[type="number"] {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: 100%;
+  height: 100%;
+  padding: 0 2px;
+  border: none;
+  background: transparent;
+  color: var(--t3-text);
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  outline: none;
+  -moz-appearance: textfield;
+}
+
+.t3-stepper-unit {
+  display: inline-block;
+  width: 26px;
+  flex: 0 0 26px;
+  text-align: left;
+  font-size: 11.5px;
+  color: var(--t3-text-muted);
+  white-space: nowrap;
+}
+
+/* Settings Modal Canonical Rows */
+.t3-modal-body .t3-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.t3-modal-body .t3-setting-row-inline {
+  padding: 12px 14px;
+  gap: 14px;
+}
+
+.t3-modal-body .t3-setting-row-inline + .t3-setting-row-inline {
+  border-top: 1px solid var(--t3-border-subtle);
+}
+
+.t3-setting-info {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.t3-setting-ctrl {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* Unified `?` Beginner Help Button & Floating Tooltip */
+.t3-help-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--t3-border-strong);
+  background: var(--t3-surface);
+  color: var(--t3-text-muted);
+  font-family: var(--t3-font-sans);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: border-color 0.12s, color 0.12s, background-color 0.12s;
+}
+
+.t3-help-btn:hover,
+.t3-help-btn:focus-visible,
+.t3-help-btn[aria-expanded="true"] {
+  border-color: var(--t3-accent);
+  color: var(--t3-accent);
+  background: var(--t3-accent-soft);
+  outline: none;
+}
+
+.t3-help-tooltip {
+  position: fixed;
+  z-index: 1060;
+  max-width: 260px;
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  color: var(--t3-text);
+  box-shadow: var(--t3-shadow-lg);
+  font-size: 12px;
+  line-height: 1.55;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(3px);
+  visibility: hidden;
+  transition: opacity 0.12s ease, transform 0.12s ease, visibility 0.12s;
+}
+
+.t3-help-tooltip.open {
+  opacity: 1;
+  transform: translateY(0);
+  visibility: visible;
+}
+
+.t3-help-tooltip-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--t3-text);
+  margin-bottom: 3px;
+}
+
+.t3-help-tooltip-body {
+  font-size: 11.5px;
+  color: var(--t3-text-secondary);
+}
+
+@media (max-width: 960px) {
+  .t3-floating-popover {
+    right: 14px !important;
+  }
 }

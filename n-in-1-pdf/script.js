@@ -27,6 +27,7 @@
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
   const DECODE_CONCURRENCY = 3;
+  const INITIAL_EAGER_PAGES = 16;
 
   const PAPER_SIZES = {
     A4: { label: 'A4', wMm: 210, hMm: 297, wPt: 595.28, hPt: 841.89 },
@@ -57,7 +58,7 @@
   // LRU Bitmap Cache & Render Lifecycle
   const activeBlobUrls = new Set();
   const pageBitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
-    ? window.KonLabT3.createLRUMap(96, (_, entry) => {
+    ? window.KonLabT3.createLRUMap(256, (_, entry) => {
         if (entry && entry.url) {
           URL.revokeObjectURL(entry.url);
           activeBlobUrls.delete(entry.url);
@@ -65,6 +66,7 @@
       })
     : new Map();
   const inFlightRenders = new Map();
+  let pageLazyObserver = null;
   let renderToken = 0;
   let renderDebounceTimer = null;
   let renderRafId = null;
@@ -96,7 +98,6 @@
   const gridColsInput = document.getElementById('grid-cols-input');
   const gridRowsInput = document.getElementById('grid-rows-input');
   const layoutDirectionSelect = document.getElementById('layout-direction');
-  const zoomScaleSlider = document.getElementById('zoom-slider');
   const zoomScaleInput = document.getElementById('zoom-input');
 
   const globalPaddingInput = document.getElementById('global-margin-input');
@@ -127,6 +128,7 @@
   const btnZoomIn = document.getElementById('btn-preview-zoom-in');
   const btnZoomOut = document.getElementById('btn-preview-zoom-out');
   const previewZoomLevel = document.getElementById('preview-zoom-level');
+  const previewScrollArea = document.getElementById('preview-scroll-area');
   const previewContainer = document.getElementById('preview-container');
 
   const slotToolbarTemplate = document.getElementById('slot-toolbar-template');
@@ -243,7 +245,6 @@
     cellGapInput.value = String(cellGapMm);
     marginInput.value = String(marginMm);
     zoomScaleInput.value = globalScale.toFixed(2);
-    zoomScaleSlider.value = String(globalScale);
     pageRangeInput.value = pageRangeStr;
     dividerSelect.value = dividerMode;
   }
@@ -286,7 +287,15 @@
   }
 
   // Bitmap Cache Management
+  function disconnectLazyObserver() {
+    if (pageLazyObserver) {
+      pageLazyObserver.disconnect();
+      pageLazyObserver = null;
+    }
+  }
+
   function clearPageCache() {
+    disconnectLazyObserver();
     activeBlobUrls.forEach((url) => URL.revokeObjectURL(url));
     activeBlobUrls.clear();
     pageBitmapCache.clear();
@@ -325,7 +334,7 @@
     const promise = (async () => {
       const page = await pdfSnapshot.getPage(pageIndex + 1);
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const renderScale = Math.min(PREVIEW_MAX_WIDTH / baseViewport.width, PREVIEW_MAX_SCALE);
+      const renderScale = Math.min(PREVIEW_MAX_WIDTH / Math.max(1, baseViewport.width), PREVIEW_MAX_SCALE);
       const viewport = page.getViewport({ scale: renderScale });
 
       const offCanvas = document.createElement('canvas');
@@ -815,7 +824,10 @@
   // Decode uncached pages across all documents
   async function ensurePagesCached(tasks, myToken) {
     const uncached = tasks.filter(({ doc, pageIndex }) => !pageBitmapCache.has(getCacheKey(doc.id, pageIndex)));
-    if (uncached.length === 0) return true;
+    if (uncached.length === 0) {
+      if (myToken === renderToken) hideLoading();
+      return true;
+    }
 
     showLoading(uncached.length, 'ページプレビューを生成中...');
     let completed = 0;
@@ -843,9 +855,28 @@
     return false;
   }
 
+  async function hydrateLazyImage(img, myToken) {
+    if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    const docId = img.dataset.docId || '';
+    const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
+    const doc = documents.find((d) => d.id === docId);
+    if (!doc || !Number.isFinite(pageIndex)) return;
+    img.dataset.loaded = '1';
+    try {
+      const entry = await getCachedPageBitmap(doc, pageIndex);
+      if (myToken !== renderToken || !entry || !entry.url) return;
+      img.src = entry.url;
+      if (img.parentElement) img.parentElement.classList.remove('is-loading');
+    } catch (err) {
+      img.dataset.loaded = '0';
+      console.error(`Lazy doc ${doc.name} page ${pageIndex + 1} render error:`, err);
+    }
+  }
+
   // Render Preview Layout + Explorer
   async function renderLayout() {
     if (documents.length === 0) {
+      disconnectLazyObserver();
       renderEmptyCanvas();
       refreshExplorer(new Map());
       updateSummaryUI(new Map());
@@ -853,6 +884,7 @@
     }
 
     const myToken = ++renderToken;
+    disconnectLazyObserver();
     const computedByDocId = computeAllDocuments();
 
     const decodeTasks = [];
@@ -873,7 +905,9 @@
       }
     }
 
-    const ok = await ensurePagesCached(decodeTasks, myToken);
+    const eagerLimit = Math.max(gridCols * gridRows * 2, INITIAL_EAGER_PAGES);
+    const eagerTasks = decodeTasks.slice(0, eagerLimit);
+    const ok = await ensurePagesCached(eagerTasks, myToken);
     if (!ok || myToken !== renderToken) return;
 
     const cols = gridCols;
@@ -895,6 +929,7 @@
     }
 
     const frag = document.createDocumentFragment();
+    const lazyImages = [];
     let globalSheetCounter = 0;
 
     for (const doc of documents) {
@@ -1017,7 +1052,15 @@
               img.className = 'page-preview-img';
               img.alt = `${doc.name} ページ ${slotItem.pageIndex + 1}`;
               img.style.transform = `scale(${globalScale})`;
-              if (cached && cached.url) img.src = cached.url;
+              if (cached && cached.url) {
+                img.src = cached.url;
+                img.dataset.loaded = '1';
+              } else {
+                img.dataset.docId = doc.id;
+                img.dataset.pageIndex = String(slotItem.pageIndex);
+                slotEl.classList.add('is-loading');
+                lazyImages.push(img);
+              }
               slotEl.appendChild(img);
 
               const numOverlay = document.createElement('div');
@@ -1073,6 +1116,27 @@
     previewContainer.replaceChildren(frag);
     refreshExplorer(computedByDocId);
     updateSummaryUI(computedByDocId);
+
+    if (lazyImages.length > 0) {
+      if (typeof IntersectionObserver === 'function') {
+        pageLazyObserver = new IntersectionObserver((entries) => {
+          if (myToken !== renderToken) return;
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              pageLazyObserver.unobserve(entry.target);
+              hydrateLazyImage(entry.target, myToken);
+            }
+          }
+        }, {
+          root: previewScrollArea || null,
+          rootMargin: '800px 0px',
+          threshold: 0.01
+        });
+        lazyImages.forEach((img) => pageLazyObserver.observe(img));
+      } else {
+        lazyImages.forEach((img) => hydrateLazyImage(img, myToken));
+      }
+    }
   }
 
   // Vector-preserving Multi-PDF Export via pdf-lib (No cross-PDF sheet mixing)
@@ -1425,25 +1489,17 @@
     marginInput.addEventListener('input', () => { marginMm = clamp(parseInt(marginInput.value, 10) || 0, 0, 50); scheduleRender(40); });
     marginInput.addEventListener('change', () => { marginMm = clamp(parseInt(marginInput.value, 10) || 0, 0, 50); marginInput.value = String(marginMm); scheduleRender(0); });
 
-    zoomScaleSlider.addEventListener('input', () => {
-      globalScale = clamp(parseFloat(zoomScaleSlider.value) || 1.0, 0.1, 3.0);
-      zoomScaleInput.value = globalScale.toFixed(2);
-      saveSettings();
-      scheduleScaleUpdate();
-    });
     zoomScaleInput.addEventListener('input', () => {
       const parsed = parseFloat(zoomScaleInput.value);
       if (!Number.isFinite(parsed)) return;
       globalScale = clamp(parsed, 0.1, 3.0);
-      zoomScaleSlider.value = String(globalScale);
-      saveSettings();
+        saveSettings();
       scheduleScaleUpdate();
     });
     zoomScaleInput.addEventListener('change', () => {
       const parsed = parseFloat(zoomScaleInput.value);
       globalScale = Number.isFinite(parsed) ? clamp(parsed, 0.1, 3.0) : 1.0;
-      zoomScaleSlider.value = String(globalScale);
-      zoomScaleInput.value = globalScale.toFixed(2);
+        zoomScaleInput.value = globalScale.toFixed(2);
       saveSettings();
       scheduleScaleUpdate();
     });

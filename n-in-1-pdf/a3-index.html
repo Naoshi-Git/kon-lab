@@ -4,7 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>A3拡大・見開きPDF — Web Tools</title>
-  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-a3.svg">
 
   <!-- Open Graph Meta Tags -->
   <meta property="og:title" content="A3拡大・見開きPDF — Web Tools" />
@@ -41,7 +41,7 @@
   </script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="A3拡大・見開きPDF" data-app-version="2.1.0">
+<body data-app-name="A3拡大・見開きPDF" data-app-version="2.2.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -62,7 +62,7 @@
     <aside class="t3-sidebar" aria-label="ツールナビゲーション">
       <div class="t3-sidebar-header">
         <a href="../index.html" class="t3-brand" title="ポータルへ戻る">
-          <img src="../favicon.png" alt="" width="20" height="20" style="border-radius:5px;flex-shrink:0;">
+          <img src="../shared/icons/favicon-portal.svg" alt="" class="t3-brand-icon">
           <span>Web Tools</span>
         </a>
         <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを閉じる" title="サイドバーを閉じる">
@@ -82,7 +82,7 @@
         </div>
 
         <div>
-          <div class="t3-nav-group-label">一般ツール</div>
+          <div class="t3-nav-group-label">ユーティリティ</div>
           <nav class="t3-nav-list">
             <a href="./index.html" class="t3-nav-item">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
@@ -92,15 +92,11 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>
               <span>A3拡大・見開きPDF</span>
             </a>
-            <a href="./guide.html" class="t3-nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
-              <span>使い方ガイド</span>
-            </a>
           </nav>
         </div>
 
         <div>
-          <div class="t3-nav-group-label">Kon-Lab 特化</div>
+          <div class="t3-nav-group-label">研究・解析</div>
           <nav class="t3-nav-list">
             <a href="../tiff-annotator/index.html" class="t3-nav-item">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
@@ -117,7 +113,7 @@
           </button>
           <button type="button" class="t3-icon-btn" data-t3-theme-cycle aria-label="テーマ切替" title="テーマ切替"></button>
         </div>
-        <button type="button" class="t3-version-pill" data-t3-open-settings title="バージョン・設定">v2.1.0</button>
+        <button type="button" class="t3-version-pill" data-t3-open-settings title="バージョン・設定">v2.2.0</button>
       </div>
     </aside>
 
@@ -287,13 +283,14 @@
       <div class="t3-pop-section">
         <div class="t3-pop-section-label">
           <span>出力用紙の向き</span>
+          <button type="button" class="t3-help-btn" data-t3-help-title="A3用紙の向き・自動回転" data-t3-help="A3横（左右2面）またはA3縦（上下2面）を選択します。元ページと枠の縦横比が異なる場合は、最大サイズで収まるよう自動で90°回転されます。" aria-label="出力用紙の向きの説明">?</button>
         </div>
         <div class="n1-pop-stack">
           <div id="a3-orientation-seg" class="t3-segmented t3-segmented-block" role="group" aria-label="A3出力用紙の向き">
             <button type="button" class="t3-seg-btn active" data-a3-orientation="Landscape">A3横 (左右2面)</button>
             <button type="button" class="t3-seg-btn" data-a3-orientation="Portrait">A3縦 (上下2面)</button>
           </div>
-          <p class="n1-pop-hint">向きが異なるページは自動で90°回転されます。個別ページの「A3表示」で全画面化できます。</p>
+          <p class="n1-pop-hint">個別ページの「A3表示」で図表などを見開き全画面に切り替えられます。</p>
         </div>
       </div>
 
@@ -304,32 +301,45 @@
         </div>
 
         <div class="t3-pop-row">
-          <label for="global-margin-input" class="t3-pop-row-label">全体余白</label>
-          <div class="t3-stepper-wrap">
-            <div class="t3-stepper">
-              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="全体余白を減らす">−</button>
-              <input type="number" id="global-margin-input" value="0" step="1" min="0" max="40">
-              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="全体余白を増やす">+</button>
+          <span class="t3-pop-row-label">
+            <label for="global-margin-input">全体余白</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="全体余白" data-t3-help="A3用紙の上下左右すべてに共通して入れる外側の余白（mm）です。プリンターの印刷可能領域に合わせるときに調整します。" aria-label="全体余白の説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
+            <div class="t3-stepper-wrap">
+              <div class="t3-stepper">
+                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="全体余白を減らす">−</button>
+                <input type="number" id="global-margin-input" value="0" step="1" min="0" max="40">
+                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="全体余白を増やす">+</button>
+              </div>
+              <span class="t3-stepper-unit">mm</span>
             </div>
-            <span class="t3-stepper-unit">mm</span>
           </div>
         </div>
 
         <div class="t3-pop-row">
-          <label for="cell-gap-input" class="t3-pop-row-label">2面間隔</label>
-          <div class="t3-stepper-wrap">
-            <div class="t3-stepper">
-              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="2面間隔を減らす">−</button>
-              <input type="number" id="cell-gap-input" value="0" step="1" min="0" max="30">
-              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="2面間隔を増やす">+</button>
+          <span class="t3-pop-row-label">
+            <label for="cell-gap-input">2面間隔</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="2面間隔" data-t3-help="左右または上下に並べた2ページの間に空けるすき間（mm）です。A3全画面表示のページには適用されません。" aria-label="2面間隔の説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
+            <div class="t3-stepper-wrap">
+              <div class="t3-stepper">
+                <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="2面間隔を減らす">−</button>
+                <input type="number" id="cell-gap-input" value="0" step="1" min="0" max="30">
+                <button type="button" class="t3-stepper-btn" data-step="1" aria-label="2面間隔を増やす">+</button>
+              </div>
+              <span class="t3-stepper-unit">mm</span>
             </div>
-            <span class="t3-stepper-unit">mm</span>
           </div>
         </div>
 
-        <div class="n1-pop-stack">
-          <div class="t3-pop-row">
-            <label for="zoom-input" class="t3-pop-row-label">枠内ズーム</label>
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">
+            <label for="zoom-input">枠内ズーム</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="枠内ズーム" data-t3-help="各枠の中でページ内容を拡大・縮小します（1.00×が標準）。元のPDFの余白を切り詰めて文字を大きくしたいときに便利です。" aria-label="枠内ズームの説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
             <div class="t3-stepper-wrap">
               <div class="t3-stepper">
                 <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="ズーム縮小">−</button>
@@ -339,7 +349,6 @@
               <span class="t3-stepper-unit">×</span>
             </div>
           </div>
-          <input type="range" id="zoom-slider" class="t3-range" min="0.10" max="3.00" step="0.01" value="1.00" aria-label="枠内ズームスライダー">
         </div>
       </div>
 
@@ -350,16 +359,26 @@
         </div>
 
         <div class="t3-pop-row">
-          <label for="page-range-input" class="t3-pop-row-label">ページ範囲</label>
-          <input type="text" id="page-range-input" class="t3-input" style="width: 152px;" placeholder="例: 1-8, 10 (全頁)">
+          <span class="t3-pop-row-label">
+            <label for="page-range-input">ページ範囲</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="ページ範囲の指定" data-t3-help="出力したいページ番号をカンマやハイフンで指定できます（例: 1-8, 10）。空欄にすると全ページが出力されます。" aria-label="ページ範囲の説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
+            <input type="text" id="page-range-input" class="t3-input" style="width: 140px;" placeholder="例: 1-8, 10 (全頁)">
+          </div>
         </div>
 
         <div class="t3-pop-row">
-          <label for="divider-toggle" class="t3-pop-row-label">中央の区切り線</label>
-          <label class="t3-switch">
-            <input type="checkbox" id="divider-toggle">
-            <span class="t3-switch-track"></span>
-          </label>
+          <span class="t3-pop-row-label">
+            <label for="divider-toggle">中央の区切り線</label>
+            <button type="button" class="t3-help-btn" data-t3-help-title="中央の区切り線" data-t3-help="2面割付シートの中央に細いグレーの線（0.5pt）を引きます。折り目や裁断の目印に便利です。" aria-label="中央の区切り線の説明">?</button>
+          </span>
+          <div class="t3-pop-ctrl">
+            <label class="t3-switch">
+              <input type="checkbox" id="divider-toggle">
+              <span class="t3-switch-track"></span>
+            </label>
+          </div>
         </div>
       </div>
 
@@ -367,6 +386,7 @@
       <div class="t3-pop-section">
         <div class="t3-pop-section-label">
           <span>保存プリセット</span>
+          <button type="button" class="t3-help-btn" data-t3-help-title="保存プリセット" data-t3-help="よく使うA3レイアウト・余白・ズームの組み合わせに名前を付けて保存し、ワンクリックで呼び出せます。" aria-label="保存プリセットの説明">?</button>
         </div>
         <div class="n1-pop-stack">
           <select id="preset-select" class="t3-select" style="height:28px;font-size:12px;" aria-label="保存済みのプリセット">
@@ -380,7 +400,7 @@
         </div>
       </div>
 
-      <!-- Section 5: Output Actions -->
+      <!-- Section 5: Output Actions & Guide Link -->
       <div class="t3-pop-section">
         <div class="n1-pop-actions-stack">
           <button type="button" id="btn-export" class="t3-btn t3-btn-primary t3-btn-block" disabled>
@@ -391,6 +411,12 @@
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             <span>高品質印刷 (別タブ)</span>
           </button>
+        </div>
+        <div class="n1-pop-footer-link-row">
+          <a href="./guide.html" class="n1-pop-guide-link">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>使い方ガイドを見る</span>
+          </a>
         </div>
       </div>
     </div>
