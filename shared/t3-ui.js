@@ -541,24 +541,66 @@
   /* ========================================================================
      Floating Settings Popover & Docked Right Side Tab Drawer
      ======================================================================== */
-  function syncPopoverRightOffset() {
+  function getDrawerTargetWidth(drawer) {
+    if (!drawer) return 304;
+    const cs = getComputedStyle(drawer);
+    const rawVar = cs.getPropertyValue('--t3-right-drawer-w').trim();
+    const parsedVar = parseInt(rawVar, 10);
+    if (Number.isFinite(parsedVar) && parsedVar >= 240 && parsedVar <= 440) {
+      return parsedVar;
+    }
+    const rectW = Math.round(drawer.getBoundingClientRect().width);
+    if (rectW >= 240 && rectW <= 440) return rectW;
+    return 304;
+  }
+
+  function syncPopoverRightOffset(opts) {
     const drawer = document.querySelector('.t3-right-drawer');
     if (!drawer || drawer.classList.contains('collapsed') || global.innerWidth <= 960) {
       document.documentElement.style.setProperty('--t3-popover-right', '14px');
       return;
     }
-    const rawVar = getComputedStyle(document.documentElement).getPropertyValue('--t3-right-drawer-w').trim();
-    const parsedVar = parseInt(rawVar, 10);
-    const rectW = Math.round(drawer.getBoundingClientRect().width);
-    const drawerW = rectW > 0 ? rectW : (Number.isFinite(parsedVar) ? parsedVar : 304);
-    document.documentElement.style.setProperty('--t3-popover-right', `${drawerW + 14}px`);
+    const preferRect = opts && opts.preferRect;
+    let drawerW = getDrawerTargetWidth(drawer);
+    if (preferRect) {
+      const rectW = Math.round(drawer.getBoundingClientRect().width);
+      if (rectW >= 240) drawerW = rectW;
+    }
+    const maxOffset = Math.max(14, global.innerWidth - 260);
+    const rightPx = Math.min(drawerW + 14, maxOffset);
+    document.documentElement.style.setProperty('--t3-popover-right', `${rightPx}px`);
   }
 
   function initPopoversAndDrawers() {
+    const closeAllPopovers = () => {
+      document.querySelectorAll('.t3-floating-popover.open').forEach((p) => {
+        p.classList.remove('open');
+        const toggleBtn = document.querySelector(`[data-t3-popover-toggle="${p.id}"]`);
+        if (toggleBtn) {
+          toggleBtn.classList.remove('active');
+          toggleBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    };
+
+    const collapseAllDrawers = () => {
+      document.querySelectorAll('.t3-right-drawer:not(.collapsed)').forEach((d) => {
+        d.classList.add('collapsed');
+        const toggleBtn = document.querySelector(`[data-t3-drawer-toggle="${d.id}"]`);
+        if (toggleBtn) {
+          toggleBtn.classList.remove('active');
+          toggleBtn.setAttribute('aria-expanded', 'false');
+        }
+      });
+    };
+
     try {
       const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
       if (Number.isFinite(saved) && saved >= 240 && saved <= 440) {
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${saved}px`);
+        document.querySelectorAll('.t3-right-drawer').forEach((d) => {
+          d.style.setProperty('--t3-right-drawer-w', `${saved}px`);
+        });
       }
     } catch (_) {
       // ignore
@@ -577,8 +619,12 @@
       syncBtn();
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        const willOpen = !pop.classList.contains('open');
+        if (willOpen && global.innerWidth <= 960) {
+          collapseAllDrawers();
+        }
         syncPopoverRightOffset();
-        pop.classList.toggle('open');
+        pop.classList.toggle('open', willOpen);
         syncBtn();
       });
       pop.querySelectorAll('[data-t3-popover-close]').forEach((closeBtn) => {
@@ -602,7 +648,11 @@
       };
       syncBtn();
       btn.addEventListener('click', () => {
-        drawer.classList.toggle('collapsed');
+        const willOpen = drawer.classList.contains('collapsed');
+        if (willOpen && global.innerWidth <= 960) {
+          closeAllPopovers();
+        }
+        drawer.classList.toggle('collapsed', !willOpen);
         syncBtn();
         global.dispatchEvent(new Event('resize'));
       });
@@ -613,6 +663,25 @@
           global.dispatchEvent(new Event('resize'));
         });
       });
+
+      drawer.addEventListener('transitionend', (e) => {
+        if (e.target === drawer && e.propertyName === 'width') {
+          syncPopoverRightOffset({ preferRect: true });
+        }
+      });
+
+      if (typeof ResizeObserver === 'function') {
+        const ro = new ResizeObserver(() => {
+          if (!drawer.classList.contains('collapsed') && !drawer.classList.contains('resizing')) {
+            const w = Math.round(drawer.getBoundingClientRect().width);
+            const target = getDrawerTargetWidth(drawer);
+            if (Math.abs(w - target) <= 2) {
+              syncPopoverRightOffset({ preferRect: true });
+            }
+          }
+        });
+        ro.observe(drawer);
+      }
 
       let resizer = drawer.querySelector('.t3-right-drawer-resizer');
       if (!resizer) {
@@ -630,6 +699,7 @@
         startX = e.clientX;
         startW = drawer.getBoundingClientRect().width;
         drawer.classList.add('resizing');
+        document.body.classList.add('t3-drawer-resizing');
         document.body.style.cursor = 'col-resize';
         resizer.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -638,12 +708,14 @@
         if (!dragging) return;
         const nextW = Math.min(440, Math.max(240, Math.round(startW + (startX - e.clientX))));
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
-        document.documentElement.style.setProperty('--t3-popover-right', `${nextW + 14}px`);
+        drawer.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
+        syncPopoverRightOffset();
       });
       const stopDrag = () => {
         if (!dragging) return;
         dragging = false;
         drawer.classList.remove('resizing');
+        document.body.classList.remove('t3-drawer-resizing');
         document.body.style.cursor = '';
         const w = Math.round(drawer.getBoundingClientRect().width);
         try {
@@ -651,7 +723,7 @@
         } catch (_) {
           // ignore
         }
-        syncPopoverRightOffset();
+        syncPopoverRightOffset({ preferRect: true });
         global.dispatchEvent(new Event('resize'));
       };
       resizer.addEventListener('pointerup', stopDrag);

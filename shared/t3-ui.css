@@ -1170,7 +1170,7 @@ code {
   top: calc(var(--t3-header-h) + 8px);
   right: var(--t3-popover-right, 14px);
   width: 292px;
-  max-width: calc(100vw - 28px);
+  max-width: calc(100vw - var(--t3-popover-right, 14px) - 14px);
   max-height: calc(100vh - var(--t3-header-h) - 24px);
   display: flex;
   flex-direction: column;
@@ -1357,6 +1357,10 @@ code {
 .t3-right-drawer.resizing {
   transition: none !important;
   user-select: none;
+}
+
+body.t3-drawer-resizing .t3-floating-popover {
+  transition: none !important;
 }
 
 .t3-right-drawer-resizer {
