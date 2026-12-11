@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.3.0';
+  const SUITE_VERSION = '2.3.1';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -1104,6 +1104,68 @@
   /* ========================================================================
      Apps Registry & Auto-Rendered Sidebar / Portal Shell (shared/apps.json)
      ======================================================================== */
+  const BRAND_ICON_SVG =
+    '<svg class="t3-brand-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="22" height="22" aria-hidden="true">' +
+      '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
+      '<rect x="7" y="7" width="7.5" height="7.5" rx="1.8" fill="#FFFFFF"/>' +
+      '<rect x="17.5" y="7" width="7.5" height="7.5" rx="1.8" fill="#FFFFFF"/>' +
+      '<rect x="7" y="17.5" width="7.5" height="7.5" rx="1.8" fill="#FFFFFF"/>' +
+      '<rect x="17.5" y="17.5" width="7.5" height="7.5" rx="1.8" fill="#A1A1AA"/>' +
+    '</svg>';
+
+  const APP_ICON_SVGS = {
+    'n-in-1-pdf':
+      '<svg class="t3-app-icon-img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">' +
+        '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
+        '<path d="M8.5 6.5h10.2l4.8 4.8v14.2a1.5 1.5 0 0 1-1.5 1.5H8.5A1.5 1.5 0 0 1 7 25.5V8a1.5 1.5 0 0 1 1.5-1.5Z" fill="#FFFFFF"/>' +
+        '<path d="M18.5 6.5v4.5a1 1 0 0 0 1 1h4" fill="#D4D4D8"/>' +
+        '<rect x="10" y="13.5" width="5" height="4.5" rx="0.9" fill="#18181B"/>' +
+        '<rect x="16.5" y="13.5" width="4.5" height="4.5" rx="0.9" fill="#18181B"/>' +
+        '<rect x="10" y="19.5" width="5" height="4.5" rx="0.9" fill="#18181B"/>' +
+        '<rect x="16.5" y="19.5" width="4.5" height="4.5" rx="0.9" fill="#18181B"/>' +
+      '</svg>',
+    'a3-pdf':
+      '<svg class="t3-app-icon-img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">' +
+        '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
+        '<rect x="6" y="8.5" width="9" height="15" rx="1.6" fill="#FFFFFF"/>' +
+        '<rect x="17" y="8.5" width="9" height="15" rx="1.6" fill="#FFFFFF"/>' +
+        '<rect x="8.2" y="11.5" width="4.6" height="2" rx="0.8" fill="#18181B"/>' +
+        '<rect x="8.2" y="15" width="4.6" height="1.8" rx="0.8" fill="#18181B"/>' +
+        '<rect x="8.2" y="18.3" width="3.2" height="1.8" rx="0.8" fill="#18181B"/>' +
+        '<rect x="19.2" y="11.5" width="4.6" height="2" rx="0.8" fill="#18181B"/>' +
+        '<rect x="19.2" y="15" width="4.6" height="1.8" rx="0.8" fill="#18181B"/>' +
+        '<rect x="19.2" y="18.3" width="3.2" height="1.8" rx="0.8" fill="#18181B"/>' +
+      '</svg>',
+    'tiff-annotator':
+      '<svg class="t3-app-icon-img" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" width="34" height="34" aria-hidden="true">' +
+        '<rect x="1" y="1" width="30" height="30" rx="7" fill="#18181B"/>' +
+        '<path d="M7.5 12V8.8A1.3 1.3 0 0 1 8.8 7.5H12v2.3H9.8V12H7.5Zm17 0h-2.3V9.8H20V7.5h3.2a1.3 1.3 0 0 1 1.3 1.3V12Zm-17 8h2.3v2.2H12v2.3H8.8a1.3 1.3 0 0 1-1.3-1.3V20Zm14.7 0h2.3v3.2a1.3 1.3 0 0 1-1.3 1.3H20v-2.3h2.2V20Z" fill="#FFFFFF"/>' +
+        '<circle cx="16" cy="16" r="4.2" fill="#FFFFFF"/>' +
+        '<circle cx="16" cy="16" r="1.6" fill="#18181B"/>' +
+      '</svg>'
+  };
+
+  function detectBasePathFromScript() {
+    const scripts = document.querySelectorAll('script[src*="shared/t3-ui.js"]');
+    for (let i = 0; i < scripts.length; i++) {
+      const src = scripts[i].getAttribute('src') || '';
+      const idx = src.indexOf('shared/t3-ui.js');
+      if (idx >= 0) {
+        const prefix = src.slice(0, idx);
+        return prefix || './';
+      }
+    }
+    return './';
+  }
+
+  function resolveBasePath(el) {
+    if (el) {
+      const explicit = el.getAttribute('data-base-path') || el.getAttribute('data-t3-root');
+      if (explicit) return explicit;
+    }
+    return detectBasePathFromScript();
+  }
+
   const NAV_ICON_SVGS = {
     grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
     'file-text': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
@@ -1206,8 +1268,8 @@
   }
 
   function renderSidebarMarkup(sidebarEl, registry) {
-    const basePath = sidebarEl.getAttribute('data-base-path') || './';
-    const activeApp = sidebarEl.getAttribute('data-active-app') || '';
+    const basePath = resolveBasePath(sidebarEl);
+    const activeApp = sidebarEl.getAttribute('data-active-app') || sidebarEl.getAttribute('data-t3-active') || '';
     const showSearch = sidebarEl.getAttribute('data-show-search') === 'true';
     const suite = registry.suite || FALLBACK_REGISTRY.suite;
     const categories = registry.categories || [];
@@ -1258,7 +1320,7 @@
     sidebarEl.innerHTML =
       '<div class="t3-sidebar-header">' +
         '<a href="' + escapeHtml(portalHref) + '" class="t3-brand" title="Web Tools ポータル">' +
-          '<img src="' + escapeHtml(portalIcon) + '" alt="" class="t3-brand-icon">' +
+          BRAND_ICON_SVG +
           '<span>' + escapeHtml(suite.name || 'Web Tools') + '</span>' +
         '</a>' +
         '<button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを閉じる" title="サイドバーを閉じる">' +
@@ -1282,7 +1344,7 @@
   }
 
   function renderPortalFromRegistry(portalEl, registry) {
-    const basePath = portalEl.getAttribute('data-base-path') || './';
+    const basePath = resolveBasePath(portalEl);
     const suite = registry.suite || FALLBACK_REGISTRY.suite;
     const categories = registry.categories || [];
     const apps = registry.apps || [];
@@ -1304,7 +1366,7 @@
         return (
           '<a href="' + escapeHtml(joinBase(basePath, app.href)) + '" class="tool-card" data-category="' + escapeHtml(app.category) + '" data-keywords="' + escapeHtml(app.keywords || '') + '">' +
             '<div class="tool-card-top">' +
-              '<img src="' + escapeHtml(joinBase(basePath, app.icon)) + '" alt="" class="t3-app-icon-img">' +
+              (APP_ICON_SVGS[app.id] || ('<img src="' + escapeHtml(joinBase(basePath, app.icon)) + '" alt="" class="t3-app-icon-img">')) +
               '<div class="tool-card-meta">' +
                 '<span class="' + badgeCls + '">v' + escapeHtml(app.version || suite.version || SUITE_VERSION) + '</span>' +
                 kbdHtml +
@@ -1416,9 +1478,7 @@
     const sidebarEl = document.querySelector('[data-t3-sidebar]');
     const portalEl = document.querySelector('[data-t3-portal]');
     if (!sidebarEl && !portalEl) return;
-    const basePath = (sidebarEl && sidebarEl.getAttribute('data-base-path'))
-      || (portalEl && portalEl.getAttribute('data-base-path'))
-      || './';
+    const basePath = resolveBasePath(sidebarEl || portalEl);
     const registry = await loadAppsRegistry(basePath);
     if (sidebarEl) renderSidebarMarkup(sidebarEl, registry);
     if (portalEl) renderPortalFromRegistry(portalEl, registry);
