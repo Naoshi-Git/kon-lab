@@ -1,42 +1,535 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Kon-Lab Web Tools</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🧪</text></svg>">
-    <style>
-        body { font-family: 'Inter','Segoe UI',Tahoma,Geneva,Verdana,sans-serif; background-color:#1e1e1e; color:#eee; display:flex; flex-direction:column; align-items:center; padding:50px 20px; margin:0; min-height:100vh; }
-        h1 { color:#fff; margin-bottom:50px; border-bottom:3px solid #0e639c; padding-bottom:10px; font-size:2.5rem; letter-spacing:.05em; }
-        .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(320px,1fr)); gap:30px; max-width:1100px; width:100%; }
-        .card { background-color:#252526; border:1px solid #444; border-radius:10px; padding:30px; transition:transform .2s,box-shadow .2s,border-color .2s; text-decoration:none; color:inherit; display:flex; flex-direction:column; }
-        .card:hover { transform:translateY(-5px); box-shadow:0 15px 30px rgba(0,0,0,.4); border-color:#0e639c; }
-        .card h2 { margin-top:0; color:#4daafc; font-size:1.5rem; margin-bottom:15px; }
-        .card p { color:#aaa; line-height:1.6; flex-grow:1; margin-bottom:25px; }
-        .card .btn { display:inline-block; background-color:#0e639c; color:white; padding:12px 20px; text-align:center; border-radius:6px; font-weight:bold; transition:background-color .2s; }
-        .card:hover .btn { background-color:#1177bb; }
-        .badge { display:inline-block; width:max-content; font-size:.72rem; letter-spacing:.06em; color:#cbd5e1; border:1px solid #475569; border-radius:999px; padding:4px 8px; margin-bottom:13px; }
-    </style>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Kon-Lab Web Tools</title>
+  <link rel="icon" href="favicon.png">
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem('konlab-theme') || 'system';
+        var r = (m === 'light' || m === 'dark')
+          ? m
+          : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', r);
+        document.documentElement.setAttribute('data-theme-mode', m);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="shared/t3-ui.css">
+  <style>
+    .portal-content {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px clamp(18px, 4vw, 40px) 56px;
+    }
+
+    .portal-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .portal-hero {
+      display: flex;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .portal-hero h1 {
+      margin: 0;
+      font-size: clamp(22px, 3vw, 28px);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      line-height: 1.25;
+    }
+
+    .portal-hero p {
+      margin: 6px 0 0;
+      font-size: 13.5px;
+      color: var(--t3-text-muted);
+    }
+
+    .tool-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+      gap: 14px;
+    }
+
+    .tool-card {
+      background: var(--t3-surface);
+      border: 1px solid var(--t3-border);
+      border-radius: var(--t3-radius-xl);
+      padding: 18px 18px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      box-shadow: var(--t3-shadow-xs);
+      transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+    }
+
+    .tool-card:hover {
+      border-color: var(--t3-border-strong);
+      box-shadow: var(--t3-shadow-md);
+      transform: translateY(-1px);
+    }
+
+    .tool-card-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .tool-icon {
+      width: 36px;
+      height: 36px;
+      border-radius: 10px;
+      background: var(--t3-surface-muted);
+      border: 1px solid var(--t3-border);
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      color: var(--t3-text);
+      flex-shrink: 0;
+    }
+
+    .tool-icon svg {
+      width: 18px;
+      height: 18px;
+    }
+
+    .tool-meta-right {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .tool-title {
+      margin: 0;
+      font-size: 15.5px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      color: var(--t3-text);
+    }
+
+    .tool-desc {
+      margin: 0;
+      font-size: 13px;
+      color: var(--t3-text-secondary);
+      line-height: 1.55;
+      flex: 1;
+    }
+
+    .tool-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .tool-tag {
+      font-size: 11px;
+      font-weight: 500;
+      color: var(--t3-text-muted);
+      background: var(--t3-surface-muted);
+      padding: 2px 8px;
+      border-radius: 6px;
+    }
+
+    .tool-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 10px;
+      border-top: 1px solid var(--t3-border-subtle);
+      flex-wrap: wrap;
+    }
+
+    .tool-actions .t3-btn-primary {
+      flex: 1;
+    }
+
+    .progress-mini {
+      display: none;
+      align-items: center;
+      gap: 8px;
+      font-size: 11.5px;
+      color: var(--t3-text-muted);
+      background: var(--t3-bg-subtle);
+      border: 1px solid var(--t3-border-subtle);
+      border-radius: var(--t3-radius-md);
+      padding: 6px 10px;
+    }
+    .progress-mini.visible {
+      display: flex;
+    }
+    .progress-mini-bar {
+      flex: 1;
+      height: 5px;
+      background: var(--t3-border);
+      border-radius: 99px;
+      overflow: hidden;
+    }
+    .progress-mini-fill {
+      height: 100%;
+      background: var(--t3-accent);
+      border-radius: 99px;
+      width: 0%;
+    }
+
+    .shortcuts-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+      gap: 0;
+    }
+
+    .shortcut-cell {
+      padding: 11px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      border-bottom: 1px solid var(--t3-border-subtle);
+      font-size: 12.5px;
+      color: var(--t3-text-secondary);
+    }
+
+    .shortcut-keys {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+
+    .empty-state {
+      text-align: center;
+      padding: 40px 20px;
+      color: var(--t3-text-muted);
+      font-size: 13.5px;
+    }
+
+    .portal-footer {
+      font-size: 12px;
+      color: var(--t3-text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      padding-top: 8px;
+    }
+
+    @media (max-width: 600px) {
+      .hide-xs { display: none !important; }
+    }
+  </style>
 </head>
 <body>
-    <h1>Kon-Lab Web Tools</h1>
-    <div class="grid">
-        <a href="cryoarm-manual/" class="card">
-            <span class="badge">LAB MANUAL · DRAFT</span>
-            <h2>CryoARM Manual</h2>
-            <p>260809手書き最終版を第一根拠に、Sample登録から自動撮影の初期確認までを一続きで整理したCryoARM / SerialEM操作マニュアル。</p>
-            <div class="btn">Open Manual</div>
+  <div class="t3-shell">
+    <!-- Left Sidebar -->
+    <aside class="t3-sidebar" aria-label="ナビゲーション">
+      <div class="t3-sidebar-header">
+        <a href="./" class="t3-brand">
+          <span class="t3-brand-mark">KL</span>
+          <span>Kon-Lab Tools</span>
         </a>
-        <a href="n-in-1-pdf/" class="card">
-            <h2>N-in-1 PDF</h2>
-            <p>複数ページのPDFを指定したレイアウト（N-in-1）で結合・配置するツール。柔軟なクリッピングやマージン調整が可能です。</p>
-            <div class="btn">Launch App</div>
-        </a>
-        <a href="tiff-annotator/" class="card">
-            <h2>TIFF Annotator</h2>
-            <p>TIFFやJPEG画像に直接アノテーション（打点）を行い、色別のカウントや配置調整を行ってJPEGで書き出せる画像処理ツール。</p>
-            <div class="btn">Launch App</div>
-        </a>
+        <button class="t3-icon-btn" data-t3-sidebar-toggle title="サイドバーを閉じる" aria-label="サイドバーを閉じる">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+        </button>
+      </div>
+
+      <div class="t3-sidebar-body">
+        <div class="t3-search-wrap">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+          <input id="tool-search" class="t3-search-input" type="search" placeholder="ツールを検索..." autocomplete="off">
+          <span class="t3-kbd">/</span>
+        </div>
+
+        <div>
+          <div class="t3-nav-group-label">ワークスペース</div>
+          <nav class="t3-nav-list">
+            <a href="./" class="t3-nav-item active">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
+              <span>すべてのツール</span>
+            </a>
+            <a href="cryoarm-manual/" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+              <span>CryoARM マニュアル</span>
+            </a>
+            <a href="n-in-1-pdf/" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+              <span>N-in-1 PDF</span>
+            </a>
+            <a href="n-in-1-pdf/a3-index.html" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><path d="M6 9V3a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v6"/><rect x="6" y="14" width="12" height="8" rx="1"/></svg>
+              <span>A3 拡大割付 PDF</span>
+            </a>
+            <a href="tiff-annotator/" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+              <span>TIFF Annotator</span>
+            </a>
+          </nav>
+        </div>
+
+        <div>
+          <div class="t3-nav-group-label">ドキュメント・外部リンク</div>
+          <nav class="t3-nav-list">
+            <a href="n-in-1-pdf/guide.html" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/></svg>
+              <span>N-in-1 使い方ガイド</span>
+            </a>
+            <a href="https://github.com/Naoshi-Git/kon-lab" target="_blank" rel="noopener" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 22v-4a4.8 4.8 0 0 0-1-3.5c3 0 6-2 6-5.5.08-1.25-.27-2.48-1-3.5.28-1.15.28-2.35 0-3.5 0 0-1 0-3 1.5-2.64-.5-5.36-.5-8 0C6 2 5 2 5 2c-.3 1.15-.3 2.35 0 3.5A5.403 5.403 0 0 0 4 9c0 3.5 3 5.5 6 5.5-.39.49-.68 1.05-.85 1.65-.17.6-.22 1.23-.15 1.85v4"/><path d="M9 18c-4.51 2-5-2-7-2"/></svg>
+              <span>GitHub リポジトリ</span>
+            </a>
+          </nav>
+        </div>
+      </div>
+
+      <div class="t3-sidebar-footer">
+        <div class="t3-segmented t3-segmented-block" data-t3-theme-seg role="group" aria-label="テーマ切替">
+          <button type="button" class="t3-seg-btn" data-theme-val="light">ライト</button>
+          <button type="button" class="t3-seg-btn" data-theme-val="dark">ダーク</button>
+          <button type="button" class="t3-seg-btn" data-theme-val="system">自動</button>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Main Column -->
+    <div class="t3-main">
+      <header class="t3-topbar">
+        <div class="t3-topbar-left">
+          <button class="t3-icon-btn" data-t3-sidebar-toggle title="サイドバー切替" aria-label="サイドバー切替">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
+          <div class="t3-breadcrumb">
+            <span>Kon-Lab</span>
+            <span class="t3-breadcrumb-sep">/</span>
+            <span class="t3-breadcrumb-current">ツール一覧</span>
+          </div>
+        </div>
+        <div class="t3-topbar-right">
+          <span class="t3-badge hide-xs">3 ツール</span>
+          <button class="t3-icon-btn" data-t3-theme-toggle title="テーマ切替" aria-label="テーマ切替"></button>
+        </div>
+      </header>
+
+      <main class="portal-content t3-dot-canvas">
+        <div class="portal-inner">
+          <section class="portal-hero">
+            <div>
+              <h1>Kon-Lab Web Tools</h1>
+              <p>研究・実験現場向けのブラウザ完結ツールと最新オペレーションマニュアル</p>
+            </div>
+            <div class="t3-segmented" id="category-tabs" role="tablist" aria-label="カテゴリ絞り込み">
+              <button type="button" class="t3-seg-btn active" data-cat="all" role="tab" aria-selected="true">すべて</button>
+              <button type="button" class="t3-seg-btn" data-cat="manual" role="tab" aria-selected="false">マニュアル</button>
+              <button type="button" class="t3-seg-btn" data-cat="pdf" role="tab" aria-selected="false">PDF</button>
+              <button type="button" class="t3-seg-btn" data-cat="image" role="tab" aria-selected="false">画像解析</button>
+            </div>
+          </section>
+
+          <section class="tool-grid" id="tool-grid" aria-label="利用可能なツール">
+            <!-- 1. CryoARM Manual -->
+            <article class="tool-card" data-cat="manual" data-key="1" data-href="cryoarm-manual/" data-keywords="cryoarm cryoem serialem マニュアル sop 撮影 defocus multi-shot">
+              <div class="tool-card-top">
+                <div class="tool-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19.5v-15A2.5 2.5 0 0 1 6.5 2H19a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H6.5a1 1 0 0 1 0-5H20"/></svg>
+                </div>
+                <div class="tool-meta-right">
+                  <span class="t3-badge t3-badge-accent">最新 2026-12-08</span>
+                  <span class="t3-kbd hide-xs">1</span>
+                </div>
+              </div>
+              <h2 class="tool-title">CryoARM 撮影一気通貫マニュアル</h2>
+              <p class="tool-desc">Sample登録から自動撮影の初期確認までを一続きで整理したCryoARM / SerialEM操作SOP。進捗チェックリスト、Defocusステップ計算機、Multi-shot計算機を内蔵。</p>
+              <div id="cryo-progress-mini" class="progress-mini">
+                <span>進行中</span>
+                <div class="progress-mini-bar"><div id="cryo-progress-fill" class="progress-mini-fill"></div></div>
+                <span id="cryo-progress-text">0/34</span>
+              </div>
+              <div class="tool-tags">
+                <span class="tool-tag">SOP</span>
+                <span class="tool-tag">進捗チェック</span>
+                <span class="tool-tag">計算ツール内蔵</span>
+              </div>
+              <div class="tool-actions">
+                <a href="cryoarm-manual/" class="t3-btn t3-btn-primary">マニュアルを開く</a>
+              </div>
+            </article>
+
+            <!-- 2. N-in-1 PDF -->
+            <article class="tool-card" data-cat="pdf" data-key="2" data-href="n-in-1-pdf/" data-keywords="pdf n-in-1 a3 a4 割付 印刷 レイアウト トリミング 結合">
+              <div class="tool-card-top">
+                <div class="tool-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>
+                </div>
+                <div class="tool-meta-right">
+                  <span class="t3-badge">PDF 割付</span>
+                  <span class="t3-kbd hide-xs">2</span>
+                </div>
+              </div>
+              <h2 class="tool-title">N-in-1 PDF レイアウトツール</h2>
+              <p class="tool-desc">複数ページのPDFを任意のN分割レイアウトで配置し高画質に書き出せるツール。ページキャッシュによる高速プレビュー、余白トリミング、A3自動回転割付モードを搭載。</p>
+              <div class="tool-tags">
+                <span class="tool-tag">N-in-1</span>
+                <span class="tool-tag">A3/A4 混在</span>
+                <span class="tool-tag">ローカル処理</span>
+              </div>
+              <div class="tool-actions">
+                <a href="n-in-1-pdf/" class="t3-btn t3-btn-primary">N-in-1 を開く</a>
+                <a href="n-in-1-pdf/a3-index.html" class="t3-btn">A3 割付</a>
+                <a href="n-in-1-pdf/guide.html" class="t3-btn t3-btn-ghost">ガイド</a>
+              </div>
+            </article>
+
+            <!-- 3. TIFF Annotator -->
+            <article class="tool-card" data-cat="image" data-key="3" data-href="tiff-annotator/" data-keywords="tiff jpeg png annotator アノテーション 打点 カウント csv 画像">
+              <div class="tool-card-top">
+                <div class="tool-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></svg>
+                </div>
+                <div class="tool-meta-right">
+                  <span class="t3-badge">画像カウント</span>
+                  <span class="t3-kbd hide-xs">3</span>
+                </div>
+              </div>
+              <h2 class="tool-title">TIFF Annotator</h2>
+              <p class="tool-desc">TIFF・JPEG・PNG画像に直接アノテーション（打点）を行い、色別カウント・微調整・JPEG書き出し・CSV集計ができる高速キャンバスツール。複数画像切り替えとUndo/Redoに対応。</p>
+              <div class="tool-tags">
+                <span class="tool-tag">TIFF / JPEG</span>
+                <span class="tool-tag">CSV 出力</span>
+                <span class="tool-tag">Undo / Redo</span>
+              </div>
+              <div class="tool-actions">
+                <a href="tiff-annotator/" class="t3-btn t3-btn-primary">ツールを開く</a>
+              </div>
+            </article>
+          </section>
+
+          <div id="empty-state" class="t3-card empty-state hidden">
+            条件に一致するツールが見つかりませんでした。
+          </div>
+
+          <section aria-label="キーボードショートカット">
+            <h2 class="t3-section-title">キーボードショートカット</h2>
+            <div class="t3-card shortcuts-grid">
+              <div class="shortcut-cell">
+                <span>ツールを検索</span>
+                <span class="shortcut-keys"><span class="t3-kbd">/</span></span>
+              </div>
+              <div class="shortcut-cell">
+                <span>各ツールを直接開く</span>
+                <span class="shortcut-keys"><span class="t3-kbd">1</span><span class="t3-kbd">2</span><span class="t3-kbd">3</span></span>
+              </div>
+              <div class="shortcut-cell">
+                <span>ライト / ダーク切替</span>
+                <span class="shortcut-keys"><span class="t3-kbd">T</span></span>
+              </div>
+              <div class="shortcut-cell">
+                <span>検索をクリア</span>
+                <span class="shortcut-keys"><span class="t3-kbd">Esc</span></span>
+              </div>
+            </div>
+          </section>
+
+          <footer class="portal-footer">
+            <span>Kon-Lab Web Tools · すべてのファイル処理はブラウザ内で完結します</span>
+            <span>T3 Design System · Light / Dark 対応</span>
+          </footer>
+        </div>
+      </main>
     </div>
+  </div>
+
+  <script src="shared/t3-ui.js"></script>
+  <script>
+    (function () {
+      const searchInput = document.getElementById('tool-search');
+      const cards = Array.from(document.querySelectorAll('.tool-card'));
+      const emptyState = document.getElementById('empty-state');
+      const catBtns = Array.from(document.querySelectorAll('#category-tabs .t3-seg-btn'));
+      let activeCat = 'all';
+
+      function filterTools() {
+        const q = (searchInput.value || '').trim().toLowerCase();
+        let visibleCount = 0;
+        cards.forEach((card) => {
+          const catMatch = activeCat === 'all' || card.dataset.cat === activeCat;
+          const hay = (card.textContent + ' ' + (card.dataset.keywords || '')).toLowerCase();
+          const textMatch = !q || hay.includes(q);
+          const show = catMatch && textMatch;
+          card.classList.toggle('hidden', !show);
+          if (show) visibleCount++;
+        });
+        emptyState.classList.toggle('hidden', visibleCount > 0);
+      }
+
+      catBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activeCat = btn.dataset.cat;
+          catBtns.forEach((b) => {
+            const active = b === btn;
+            b.classList.toggle('active', active);
+            b.setAttribute('aria-selected', String(active));
+          });
+          filterTools();
+        });
+      });
+
+      searchInput.addEventListener('input', filterTools);
+
+      document.addEventListener('keydown', (e) => {
+        const tag = (e.target && e.target.tagName) || '';
+        const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
+
+        if (e.key === '/' && !inField) {
+          e.preventDefault();
+          searchInput.focus();
+          return;
+        }
+        if (e.key === 'Escape' && document.activeElement === searchInput) {
+          searchInput.value = '';
+          searchInput.blur();
+          filterTools();
+          return;
+        }
+        if (inField || e.metaKey || e.ctrlKey || e.altKey) return;
+
+        if (e.key === 't' || e.key === 'T') {
+          if (window.KonLabT3) window.KonLabT3.toggleTheme();
+          return;
+        }
+        const matched = cards.find((c) => c.dataset.key === e.key && !c.classList.contains('hidden'));
+        if (matched && matched.dataset.href) {
+          window.location.href = matched.dataset.href;
+        }
+      });
+
+      // Show CryoARM manual checklist progress if user has started a run
+      try {
+        const raw = localStorage.getItem('cryoarm-progress-v1');
+        if (raw) {
+          const checked = JSON.parse(raw);
+          const count = Array.isArray(checked) ? checked.length : Object.values(checked || {}).filter(Boolean).length;
+          if (count > 0) {
+            const total = 34;
+            const pct = Math.min(100, Math.round((count / total) * 100));
+            document.getElementById('cryo-progress-fill').style.width = pct + '%';
+            document.getElementById('cryo-progress-text').textContent = count + '/' + total;
+            document.getElementById('cryo-progress-mini').classList.add('visible');
+          }
+        }
+      } catch (_) {}
+    })();
+  </script>
 </body>
 </html>

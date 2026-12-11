@@ -1,155 +1,237 @@
 <!DOCTYPE html>
 <html lang="ja">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>A3 Print Tool (Dev)</title>
-    <!-- Favicon -->
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🖨️</text></svg>">
-    
-    <!-- Open Graph Meta Tags -->
-    <meta property="og:title" content="A3 Print Tool" />
-    <meta property="og:description" content="A4サイズのPDFを最適にA3サイズへ拡大・割付印刷するための専用ツール。" />
-    <meta property="og:image" content="https://naoshi-git.github.io/n-in-1-pdf/favicon.png" />
-    <meta property="og:url" content="https://naoshi-git.github.io/n-in-1-pdf/a3-index.html" />
-    <meta property="og:type" content="website" />
-    <!-- pdf.js -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
-    <script>
-        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
-    </script>
-    <!-- pdf-lib -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
-    
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="styles.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>A3 拡大割付ツール | Kon-Lab</title>
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🖨️</text></svg>">
+
+  <!-- Open Graph Meta Tags -->
+  <meta property="og:title" content="A3 拡大割付ツール | Kon-Lab" />
+  <meta property="og:description" content="A4サイズのPDFを最適にA3サイズへ拡大・混在割付印刷するための専用ツール。ページごとのA3全画面切替・自動90°回転・複製に対応。" />
+  <meta property="og:image" content="https://naoshi-git.github.io/kon-lab/n-in-1-pdf/favicon.png" />
+  <meta property="og:url" content="https://naoshi-git.github.io/kon-lab/n-in-1-pdf/a3-index.html" />
+  <meta property="og:type" content="website" />
+
+  <!-- No-flash theme init -->
+  <script>
+    (function () {
+      try {
+        var mode = localStorage.getItem('konlab-theme') || 'system';
+        var resolved = (mode === 'light' || mode === 'dark')
+          ? mode
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        document.documentElement.setAttribute('data-theme', resolved);
+        document.documentElement.setAttribute('data-theme-mode', mode);
+      } catch (_) {}
+    })();
+  </script>
+
+  <!-- Fonts & Shared T3 UI -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="../shared/t3-ui.css">
+  <link rel="stylesheet" href="styles.css">
+
+  <!-- pdf.js & pdf-lib -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script>
+    if (typeof pdfjsLib !== 'undefined') { pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js'; }
+  </script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
 <body>
-    <!-- Loading Overlay -->
-    <div id="loading-overlay" class="loading-overlay hidden">
-        <div class="loader"></div>
-        <p id="loading-text" style="font-weight: 500; font-size: 16px; margin-bottom: 8px;">PDFを解析中...</p>
-        <p id="loading-subtext" style="font-size: 13px; color: var(--text-muted);">少々お待ちください</p>
-        <div style="width: 240px; height: 6px; background: rgba(255,255,255,0.1); border-radius: 3px; margin-top: 20px; overflow: hidden;">
-            <div id="loading-progress-bar" style="width: 0%; height: 100%; background: var(--primary); transition: width 0.1s ease-out;"></div>
-        </div>
+  <!-- Loading Overlay -->
+  <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
+    <div class="loading-card">
+      <div class="loader"></div>
+      <p id="loading-text" class="loading-title">PDFを解析中...</p>
+      <p id="loading-subtext" class="loading-subtext">少々お待ちください</p>
+      <div class="loading-track">
+        <div id="loading-progress-bar" class="loading-bar"></div>
+      </div>
     </div>
+  </div>
 
-    <div class="app-container">
-        <!-- Sidebar Controls -->
-        <aside class="sidebar glass-panel">
-            <div class="brand">
-                <h1>A3 Print Tool</h1>
-                <p>Auto-Rotate A3 Layout Tool</p>
-                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
-                    <a href="index.html" class="guide-link" style="color: var(--primary);">← N-in-1 ツールへ戻る</a>
-                    <a href="guide.html" target="_blank" class="guide-link">📖 使い方ガイドを開く</a>
-                </div>
+  <div class="t3-shell">
+    <!-- Sidebar -->
+    <aside class="t3-sidebar" aria-label="A3割付設定パネル">
+      <div class="t3-sidebar-header">
+        <a href="../index.html" class="t3-brand" title="Kon-Lab トップへ戻る">
+          <span class="t3-brand-mark">K</span>
+          <span>A3 拡大割付</span>
+        </a>
+        <span class="t3-badge t3-badge-accent">自動回転</span>
+      </div>
+
+      <div class="t3-sidebar-body">
+        <!-- 1. Input File -->
+        <section class="n1-card-group">
+          <div class="t3-section-title">
+            <span>入力ファイル</span>
+          </div>
+          <div class="t3-card t3-card-padded">
+            <div id="drop-zone" class="t3-dropzone n1-dropzone" role="button" tabindex="0" aria-label="PDFファイルを選択またはドロップ">
+              <div class="n1-dropzone-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><path d="M12 18v-6"/><path d="m9 15 3-3 3 3"/></svg>
+              </div>
+              <p class="n1-dropzone-text">PDFをドロップ、または選択</p>
+              <label for="file-upload" class="t3-btn t3-btn-sm">ファイルを選択</label>
+              <input type="file" id="file-upload" accept="application/pdf" hidden>
+            </div>
+            <div id="file-info" class="n1-file-info hidden">
+              <span class="n1-file-info-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </span>
+              <span id="file-info-name" class="n1-file-info-name"></span>
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Layout Settings -->
+        <section class="n1-card-group">
+          <div class="t3-section-title">
+            <span>A3 レイアウト設定</span>
+          </div>
+          <div class="t3-card">
+            <div class="t3-setting-row">
+              <div class="t3-setting-label">
+                <span>出力用紙の向き</span>
+              </div>
+              <div id="a3-orientation-seg" class="t3-segmented t3-segmented-block" role="group" aria-label="A3出力用紙の向き">
+                <button type="button" class="t3-seg-btn active" data-a3-orientation="Landscape">A3横 (左右2面)</button>
+                <button type="button" class="t3-seg-btn" data-a3-orientation="Portrait">A3縦 (上下2面)</button>
+              </div>
+              <p class="t3-setting-desc">向きが異なるページは枠に合わせて自動で90°回転されます。個別ページの「A3表示」で全画面に切り替えられます。</p>
             </div>
 
-            <div class="control-group">
-                <label>1. 入力ファイル</label>
-                <div id="drop-zone" class="drop-zone">
-                    <p>PDFをドラッグ＆ドロップ</p>
-                    <span>または</span>
-                    <label for="file-upload" class="btn-primary" style="display: inline-block;">ファイルを選択</label>
-                    <input type="file" id="file-upload" accept="application/pdf" hidden>
+            <div class="t3-setting-row">
+              <div class="n1-range-header">
+                <label for="zoom-input" class="t3-setting-label">枠内ズーム倍率</label>
+                <div class="t3-stepper-wrap n1-stepper-sm">
+                  <div class="t3-stepper">
+                    <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="ズーム縮小">−</button>
+                    <input type="number" id="zoom-input" value="1.00" step="0.05" min="0.10" max="3.00">
+                    <button type="button" class="t3-stepper-btn" data-step="1" aria-label="ズーム拡大">+</button>
+                  </div>
                 </div>
-                <div id="file-info" class="file-info hidden"></div>
+              </div>
+              <input type="range" id="zoom-slider" class="t3-range" min="0.10" max="3.00" step="0.01" value="1.00">
             </div>
+          </div>
+        </section>
 
-            <div class="control-group">
-                <label>2. レイアウト設定</label>
-                <div class="setting-row">
-                    <span>出力用紙</span>
-                    <select id="a3-orientation">
-                        <option value="Portrait">A3縦</option>
-                        <option value="Landscape">A3横</option>
-                    </select>
-                </div>
+        <!-- 3. Presets -->
+        <section class="n1-card-group">
+          <div class="t3-section-title">
+            <span>プリセット</span>
+          </div>
+          <div class="t3-card">
+            <div class="t3-setting-row">
+              <select id="preset-select" class="t3-select" aria-label="保存済みのプリセット">
+                <option value="">-- 保存済みの設定 --</option>
+              </select>
+              <div class="n1-preset-actions">
+                <input type="text" id="preset-name" class="t3-input" placeholder="新しい設定名">
+                <button type="button" id="btn-save-preset" class="t3-btn t3-btn-sm">保存</button>
+                <button type="button" id="btn-delete-preset" class="t3-btn t3-btn-sm t3-btn-danger hidden">削除</button>
+              </div>
+            </div>
+          </div>
+        </section>
 
-                
-                <div class="setting-row zoom-row">
-                    <div style="display: flex; justify-content: space-between; align-items: center; width: 100%;">
-                        <span>枠内ズーム倍率</span>
-                        <input type="number" id="zoom-input" value="1.00" step="0.01" min="0.10" max="3.00">
-                    </div>
-                    <input type="range" id="zoom-slider" min="0.10" max="3.00" step="0.01" value="1.00">
-                </div>
-            </div>
+        <!-- 4. Deleted Pages -->
+        <section id="deleted-pages-group" class="n1-card-group hidden">
+          <div class="t3-section-title">
+            <span>除外されたページ</span>
+            <button type="button" id="btn-restore-all" class="t3-btn t3-btn-sm t3-btn-ghost">すべて復元</button>
+          </div>
+          <div class="t3-card t3-card-padded">
+            <div id="deleted-pages-list" class="deleted-list"></div>
+          </div>
+        </section>
+      </div>
 
-            <div class="control-group">
-                <label>3. プリセット</label>
-                <div class="setting-row">
-                    <select id="preset-select" style="flex: 1;">
-                        <option value="">-- 保存済みの設定 --</option>
-                    </select>
-                </div>
-                <div style="display: flex; gap: 8px;">
-                    <input type="text" id="preset-name" placeholder="新しい設定名" style="flex: 1; width: 0;">
-                    <button id="btn-save-preset" class="btn-secondary" style="padding: 6px 12px; font-size: 12px;">保存</button>
-                    <button id="btn-delete-preset" class="btn-secondary" style="padding: 6px 12px; font-size: 12px; color: var(--danger); border-color: var(--danger); display: none;">削除</button>
-                </div>
-            </div>
+      <!-- Sticky Export Actions -->
+      <div class="t3-sidebar-footer n1-sidebar-footer">
+        <button type="button" id="btn-export" class="t3-btn t3-btn-primary t3-btn-lg t3-btn-block" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>PDFとして書き出し</span>
+        </button>
+        <button type="button" id="btn-print" class="t3-btn t3-btn-block" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+          <span>高品質印刷 (別タブ)</span>
+        </button>
+      </div>
+    </aside>
 
-            <div class="control-group" id="deleted-pages-group" style="display: none;">
-                <label>4. 除外されたページ</label>
-                <div id="deleted-pages-list" class="deleted-list">
-                    <!-- Deleted pages shown here -->
-                </div>
-            </div>
+    <!-- Main Workspace -->
+    <main class="t3-main">
+      <header class="t3-topbar">
+        <div class="t3-topbar-left">
+          <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを開閉" title="サイドバーを開閉">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
+          </button>
 
-            <div class="control-group" style="margin-top: auto;">
-                <label>出力</label>
-                <button id="btn-export" class="btn-primary" disabled>PDFとして書き出し</button>
-                <button id="btn-print" class="btn-secondary" disabled>高品質印刷 (別タブ)</button>
-            </div>
-        </aside>
+          <nav class="t3-breadcrumb" aria-label="パンくずリスト">
+            <a href="../index.html">Kon-Lab</a>
+            <span class="t3-breadcrumb-sep">/</span>
+            <span class="t3-breadcrumb-current">A3 割付印刷</span>
+          </nav>
 
-        <!-- Main Preview Area -->
-        <main class="preview-area">
-            <!-- Top App Bar -->
-            <div class="top-app-bar">
-                <button id="btn-toggle-sidebar" class="icon-button" title="メニューを開閉">
-                    <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>
-                </button>
-                <div class="preview-zoom-controls">
-                    <button id="btn-preview-zoom-out" class="icon-button" title="縮小">
-                        <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                    </button>
-                    <span id="preview-zoom-level">100%</span>
-                    <button id="btn-preview-zoom-in" class="icon-button" title="拡大">
-                        <svg viewBox="0 0 24 24" width="18" height="18" stroke="currentColor" stroke-width="2" fill="none"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
-                    </button>
-                </div>
+          <div class="t3-segmented n1-topbar-tabs" role="navigation" aria-label="ツール切替">
+            <a href="index.html" class="t3-seg-btn">N-in-1 割付</a>
+            <a href="a3-index.html" class="t3-seg-btn active" aria-current="page">A3 拡大割付</a>
+            <a href="guide.html" class="t3-seg-btn">使い方ガイド</a>
+          </div>
+        </div>
+
+        <div class="t3-topbar-right">
+          <span id="sheet-summary-badge" class="t3-badge">PDF未読込</span>
+
+          <div class="t3-zoom-bar" aria-label="プレビュー倍率">
+            <button type="button" id="btn-preview-zoom-out" title="縮小" aria-label="プレビュー縮小">−</button>
+            <button type="button" id="preview-zoom-level" class="n1-zoom-reset" title="クリックで100%にリセット">100%</button>
+            <button type="button" id="btn-preview-zoom-in" title="拡大" aria-label="プレビュー拡大">+</button>
+          </div>
+
+          <button type="button" class="t3-icon-btn" data-t3-theme-toggle aria-label="テーマ切替"></button>
+        </div>
+      </header>
+
+      <div class="preview-scroll-area t3-dot-canvas">
+        <div id="preview-container" class="preview-container">
+          <div class="empty-state">
+            <div class="empty-state-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
             </div>
-            
-            <div class="preview-scroll-area">
-                <div id="preview-container" class="preview-container">
-                    <div class="empty-state">
-                        PDFを読み込んでください
-                    </div>
-                </div>
-            </div>
-        </main>
+            <h2>A3 混在割付・拡大印刷を開始</h2>
+            <p>PDFをドロップすると、A3用紙に最適な向きで自動割付します。<br>ページ単位で「A3全画面表示」や「複製」も設定可能です。</p>
+            <button type="button" id="empty-select-btn" class="t3-btn t3-btn-primary">PDFファイルを選択</button>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toolbar Templates -->
+  <template id="slot-toolbar-template">
+    <div class="slot-toolbar">
+      <button type="button" class="tool-btn btn-a3-toggle" title="A3全画面とA4割付を切り替える">A3表示</button>
+      <button type="button" class="tool-btn btn-duplicate" title="このページを複製">複製</button>
+      <button type="button" class="tool-btn btn-skip" title="このページを除外">除外</button>
+      <button type="button" class="tool-btn btn-blank" title="前に空白ページを挿入">空白挿入</button>
     </div>
+  </template>
 
-    <!-- Toolbar Template for each page slot -->
-    <template id="slot-toolbar-template">
-        <div class="slot-toolbar">
-            <button class="tool-btn btn-a3-toggle" title="A3/A4表示を切り替える">A3表示</button>
-            <button class="tool-btn btn-duplicate" title="このページを複製">複製</button>
-            <button class="tool-btn btn-skip" title="このページを除外">除外</button>
-            <button class="tool-btn btn-blank" title="前に空白ページを挿入">空白挿入</button>
-        </div>
-    </template>
-    
-    <template id="empty-slot-toolbar-template">
-        <div class="slot-toolbar">
-            <button class="tool-btn btn-remove-blank" title="空白を取り消す">元に戻す</button>
-        </div>
-    </template>
+  <template id="empty-slot-toolbar-template">
+    <div class="slot-toolbar">
+      <button type="button" class="tool-btn btn-remove-blank" title="空白を取り消す">元に戻す</button>
+    </div>
+  </template>
 
-    <script src="a3-script.js"></script>
+  <script src="../shared/t3-ui.js"></script>
+  <script src="a3-script.js"></script>
 </body>
 </html>
