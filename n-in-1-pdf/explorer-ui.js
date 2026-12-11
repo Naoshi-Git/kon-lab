@@ -1,6 +1,8 @@
 /**
- * N-in-1 PDF Obsidian-Inspired 3-Level Explorer Tree Renderer
- * Renders: PDF File (Level 1) > Sheet (Level 2) > Page / Duplicate / Blank / Hidden (Level 3)
+ * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v2.4.0)
+ * - In N-up mode (slotsPerSheet >= 2): 3-level hierarchy (PDF > Sheet > Page)
+ * - In 1-up mode (slotsPerSheet === 1): Flat 2-level hierarchy (PDF > Page)
+ * - Supports cross-PDF page drag-and-drop with source-origin pills
  */
 (function (root) {
   'use strict';
@@ -23,6 +25,12 @@
 
   let dragPayload = null;
 
+  function formatShortSourceName(name, maxLen = 11) {
+    const base = String(name || '').replace(/\.pdf$/i, '').trim() || 'PDF';
+    if (base.length <= maxLen) return base;
+    return `${base.slice(0, maxLen - 1)}…`;
+  }
+
   function createActionButton(svg, title, className, onClick, disabled = false) {
     const btn = document.createElement('button');
     btn.type = 'button';
@@ -39,12 +47,12 @@
   }
 
   function clearDropHighlights(container) {
-    container.querySelectorAll('.drop-before, .drop-after').forEach((el) => {
-      el.classList.remove('drop-before', 'drop-after');
+    container.querySelectorAll('.drop-before, .drop-after, .drop-into').forEach((el) => {
+      el.classList.remove('drop-before', 'drop-after', 'drop-into');
     });
   }
 
-  function attachDragHandlers(container, rowEl, payload, canAcceptDrop, onDropAction) {
+  function attachDragHandlers(container, rowEl, payload, canAcceptDrop, onDropAction, getDropMode) {
     rowEl.draggable = true;
 
     rowEl.addEventListener('dragstart', (e) => {
@@ -68,26 +76,38 @@
       if (!dragPayload || !canAcceptDrop(dragPayload)) return;
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
-      const rect = rowEl.getBoundingClientRect();
-      const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
-      rowEl.classList.toggle('drop-before', pos === 'before');
-      rowEl.classList.toggle('drop-after', pos === 'after');
+      const mode = typeof getDropMode === 'function' ? getDropMode(dragPayload) : 'before-after';
+      if (mode === 'into') {
+        rowEl.classList.remove('drop-before', 'drop-after');
+        rowEl.classList.add('drop-into');
+      } else {
+        rowEl.classList.remove('drop-into');
+        const rect = rowEl.getBoundingClientRect();
+        const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+        rowEl.classList.toggle('drop-before', pos === 'before');
+        rowEl.classList.toggle('drop-after', pos === 'after');
+      }
     });
 
     rowEl.addEventListener('dragleave', () => {
-      rowEl.classList.remove('drop-before', 'drop-after');
+      rowEl.classList.remove('drop-before', 'drop-after', 'drop-into');
     });
 
     rowEl.addEventListener('drop', (e) => {
       if (!dragPayload || !canAcceptDrop(dragPayload)) return;
       e.preventDefault();
       e.stopPropagation();
-      const rect = rowEl.getBoundingClientRect();
-      const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+      const mode = typeof getDropMode === 'function' ? getDropMode(dragPayload) : 'before-after';
       const activePayload = dragPayload;
       dragPayload = null;
       clearDropHighlights(container);
-      onDropAction(activePayload, pos);
+      if (mode === 'into') {
+        onDropAction(activePayload, 'into');
+      } else {
+        const rect = rowEl.getBoundingClientRect();
+        const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+        onDropAction(activePayload, pos);
+      }
     });
   }
 
@@ -97,6 +117,7 @@
       container,
       documents,
       computedByDocId,
+      slotsPerSheet = 4,
       searchQuery,
       selectedKey,
       formatBytes,
@@ -108,9 +129,140 @@
       return;
     }
 
+    const isFlat1Up = Math.max(1, parseInt(slotsPerSheet, 10) || 1) === 1;
     const q = String(searchQuery || '').trim().toLowerCase();
     const frag = document.createDocumentFragment();
     let matchedAny = false;
+
+    function buildItemRow(doc, entry, sheetIdxForSelect) {
+      const it = entry.item;
+      const itemRow = document.createElement('div');
+      const rowClasses = ['n1-exp-row', 'is-item'];
+      if (selectedKey === `item:${it.uid}`) rowClasses.push('is-selected');
+      if (entry.isHidden || entry.isRangeExcluded) rowClasses.push('is-item-hidden');
+      itemRow.className = rowClasses.join(' ');
+      itemRow.setAttribute('role', 'treeitem');
+      itemRow.dataset.nodeKind = 'item';
+      itemRow.dataset.docId = doc.id;
+      itemRow.dataset.itemUid = it.uid;
+
+      const itemGrip = document.createElement('span');
+      itemGrip.className = 'n1-exp-grip';
+      itemGrip.innerHTML = ICONS.grip;
+      itemGrip.title = 'ドラッグしてページ順序・所属PDFを変更';
+
+      const itemIcon = document.createElement('span');
+      const itemLabel = document.createElement('span');
+      itemLabel.className = 'n1-exp-label';
+
+      const pills = [];
+
+      if (entry.isHidden) {
+        itemIcon.className = 'n1-exp-icon is-hidden';
+        itemIcon.innerHTML = ICONS.eyeOff;
+        itemLabel.textContent = it.type === 'blank' ? '空白頁' : `P.${it.pageIndex + 1}`;
+        const p = document.createElement('span');
+        p.className = 'n1-exp-pill is-hidden';
+        p.textContent = '除外';
+        pills.push(p);
+      } else if (it.type === 'blank') {
+        itemIcon.className = 'n1-exp-icon is-blank';
+        itemIcon.innerHTML = ICONS.blank;
+        itemLabel.textContent = '空白頁';
+        const p = document.createElement('span');
+        p.className = 'n1-exp-pill is-blank';
+        p.textContent = '空白';
+        pills.push(p);
+      } else if (it.isDuplicate || entry.copyNumber > 1) {
+        itemIcon.className = 'n1-exp-icon is-duplicate';
+        itemIcon.innerHTML = ICONS.duplicate;
+        itemLabel.textContent = `P.${it.pageIndex + 1}`;
+        const p = document.createElement('span');
+        p.className = 'n1-exp-pill is-dup';
+        p.textContent = entry.copyNumber > 1 ? `複製 [${entry.copyNumber}]` : '複製';
+        pills.push(p);
+      } else {
+        itemIcon.className = 'n1-exp-icon is-page';
+        itemIcon.innerHTML = ICONS.page;
+        itemLabel.textContent = `P.${it.pageIndex + 1}`;
+      }
+
+      if (entry.isRangeExcluded && !entry.isHidden) {
+        const p = document.createElement('span');
+        p.className = 'n1-exp-pill is-hidden';
+        p.textContent = '範囲外';
+        pills.push(p);
+      }
+
+      if (entry.isForeign && it.sourceDocName) {
+        const srcPill = document.createElement('span');
+        srcPill.className = 'n1-exp-pill is-source';
+        srcPill.textContent = formatShortSourceName(it.sourceDocName);
+        srcPill.title = `元PDF: ${it.sourceDocName} (P.${it.pageIndex + 1})`;
+        itemLabel.title = `${it.sourceDocName} — P.${it.pageIndex + 1}`;
+        pills.push(srcPill);
+      }
+
+      const itemActions = document.createElement('span');
+      itemActions.className = 'n1-exp-actions';
+
+      itemActions.appendChild(
+        createActionButton(ICONS.up, '上に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, -1), entry.itemIndex === 0)
+      );
+      itemActions.appendChild(
+        createActionButton(ICONS.down, '下に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, 1), entry.itemIndex === doc.items.length - 1)
+      );
+
+      if (it.type === 'page') {
+        itemActions.appendChild(
+          createActionButton(ICONS.duplicate, 'このページを複製', '', () => callbacks.onDuplicateItem(doc, it.uid))
+        );
+        itemActions.appendChild(
+          createActionButton(ICONS.plusBlank, '前に空白頁を挿入', '', () => callbacks.onInsertBlank(doc, it.uid))
+        );
+        itemActions.appendChild(
+          createActionButton(
+            entry.isHidden ? ICONS.eye : ICONS.eyeOff,
+            entry.isHidden ? 'このページを復元 (表示)' : 'このページを除外 (非表示)',
+            entry.isHidden ? '' : 'is-danger',
+            () => callbacks.onToggleHideItem(doc, it.uid)
+          )
+        );
+        if (it.isDuplicate) {
+          itemActions.appendChild(
+            createActionButton(ICONS.trash, '複製ページを削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
+          );
+        }
+      } else if (it.type === 'blank') {
+        itemActions.appendChild(
+          createActionButton(ICONS.trash, '空白頁を削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
+        );
+      }
+
+      itemRow.append(itemGrip, itemIcon, itemLabel, ...pills, itemActions);
+      itemRow.addEventListener('click', () => {
+        const selector = (!entry.isHidden && !entry.isRangeExcluded)
+          ? `[data-item-uid="${it.uid}"]`
+          : `#sheet-${doc.id}-${sheetIdxForSelect}`;
+        callbacks.onSelect(`item:${it.uid}`, selector);
+      });
+
+      attachDragHandlers(
+        container,
+        itemRow,
+        { kind: 'item', docId: doc.id, uid: it.uid },
+        (p) => p.kind === 'item' && p.uid !== it.uid,
+        (p, pos) => {
+          if (p.docId === doc.id) {
+            callbacks.onMoveItem(doc, p.uid, it.uid, pos);
+          } else if (typeof callbacks.onMoveItemAcrossDocs === 'function') {
+            callbacks.onMoveItemAcrossDocs(p.docId, p.uid, doc.id, it.uid, pos);
+          }
+        }
+      );
+
+      return itemRow;
+    }
 
     documents.forEach((doc, docIdx) => {
       const info = computedByDocId.get(doc.id);
@@ -122,14 +274,15 @@
       info.sheets.forEach((sheet) => {
         const sheetLabel = `シート ${sheet.sheetIndexInDoc + 1}`;
         const rangeLabel = Model.formatPageRangeBadge(sheet.pageNums);
-        const sheetMatches = docMatchesQuery || Model.matchesSearchQuery(`${sheetLabel} ${rangeLabel}`, q);
+        const sheetMatches = docMatchesQuery || (!isFlat1Up && Model.matchesSearchQuery(`${sheetLabel} ${rangeLabel}`, q));
 
         const matchingEntries = sheet.items.filter((entry) => {
           if (sheetMatches) return true;
           const it = entry.item;
+          const srcPart = entry.isForeign && it.sourceDocName ? ` ${it.sourceDocName}` : '';
           const label = it.type === 'blank'
             ? '空白頁 blank'
-            : `P.${it.pageIndex + 1} ページ${it.pageIndex + 1}${entry.isHidden ? ' 除外 非表示' : ''}${it.isDuplicate || entry.copyNumber > 1 ? ' 複製' : ''}`;
+            : `P.${it.pageIndex + 1} ページ${it.pageIndex + 1}${srcPart}${entry.isHidden ? ' 除外 非表示' : ''}${it.isDuplicate || entry.copyNumber > 1 ? ' 複製' : ''}`;
           return Model.matchesSearchQuery(label, q);
         });
 
@@ -183,7 +336,9 @@
       const docMeta = document.createElement('span');
       docMeta.className = 'n1-exp-meta hide-on-hover';
       const activeSheetCount = info.sheets.filter((s) => s.visibleItems.length > 0).length;
-      docMeta.textContent = `${info.activePageCount}頁·${activeSheetCount}枚`;
+      docMeta.textContent = isFlat1Up
+        ? `${info.activePageCount}頁`
+        : `${info.activePageCount}頁·${activeSheetCount}枚`;
 
       const docActions = document.createElement('span');
       docActions.className = 'n1-exp-actions';
@@ -206,221 +361,124 @@
         container,
         docRow,
         { kind: 'doc', docId: doc.id },
-        (p) => p.kind === 'doc' && p.docId !== doc.id,
+        (p) => (p.kind === 'doc' && p.docId !== doc.id) || (p.kind === 'item' && p.docId !== doc.id),
         (p, pos) => {
-          const fromIdx = documents.findIndex((d) => d.id === p.docId);
-          const toIdx = documents.findIndex((d) => d.id === doc.id);
-          callbacks.onMoveDoc(fromIdx, toIdx, pos);
-        }
+          if (p.kind === 'doc') {
+            const fromIdx = documents.findIndex((d) => d.id === p.docId);
+            const toIdx = documents.findIndex((d) => d.id === doc.id);
+            callbacks.onMoveDoc(fromIdx, toIdx, pos);
+          } else if (p.kind === 'item' && typeof callbacks.onAppendItemToDoc === 'function') {
+            callbacks.onAppendItemToDoc(p.docId, p.uid, doc.id);
+          }
+        },
+        (p) => (p.kind === 'item' ? 'into' : 'before-after')
       );
 
       docNode.appendChild(docRow);
 
-      // Level 2 Container: Sheets inside PDF
+      // Level 2 Container: Pages directly (1-up) OR Sheets (N-up)
       const docChildren = document.createElement('div');
       docChildren.className = `n1-exp-children${(doc.expanded || q) ? '' : ' collapsed'}`;
       docChildren.setAttribute('role', 'group');
 
-      const totalSheetsInDoc = info.sheets.length;
-
-      visibleSheetDescriptors.forEach(({ sheet, entries }) => {
-        const sIdx = sheet.sheetIndexInDoc;
-        const isSheetOpen = q ? true : doc.sheetExpanded[sIdx] !== false;
-
-        const sheetNode = document.createElement('div');
-        sheetNode.className = 'n1-exp-node';
-        sheetNode.dataset.sheetIdx = String(sIdx);
-
-        const sheetRow = document.createElement('div');
-        sheetRow.className = `n1-exp-row is-sheet${selectedKey === `sheet:${doc.id}:${sIdx}` ? ' is-selected' : ''}`;
-        sheetRow.setAttribute('role', 'treeitem');
-        sheetRow.setAttribute('aria-expanded', String(isSheetOpen));
-        sheetRow.dataset.nodeKind = 'sheet';
-        sheetRow.dataset.docId = doc.id;
-        sheetRow.dataset.sheetIdx = String(sIdx);
-
-        const sheetChevron = document.createElement('button');
-        sheetChevron.type = 'button';
-        sheetChevron.className = `n1-exp-chevron${isSheetOpen ? ' is-open' : ''}`;
-        sheetChevron.setAttribute('aria-label', 'シートを展開/折りたたみ');
-        sheetChevron.innerHTML = ICONS.chevron;
-        sheetChevron.addEventListener('click', (e) => {
-          e.stopPropagation();
-          doc.sheetExpanded[sIdx] = !isSheetOpen;
-          callbacks.onTreeChanged();
+      if (isFlat1Up) {
+        visibleSheetDescriptors.forEach(({ sheet, entries }) => {
+          const sIdx = sheet.sheetIndexInDoc;
+          entries.forEach((entry) => {
+            docChildren.appendChild(buildItemRow(doc, entry, sIdx));
+          });
         });
+      } else {
+        const totalSheetsInDoc = info.sheets.length;
 
-        const sheetGrip = document.createElement('span');
-        sheetGrip.className = 'n1-exp-grip';
-        sheetGrip.innerHTML = ICONS.grip;
-        sheetGrip.title = 'ドラッグしてシートの順序を変更';
+        visibleSheetDescriptors.forEach(({ sheet, entries }) => {
+          const sIdx = sheet.sheetIndexInDoc;
+          const isSheetOpen = q ? true : doc.sheetExpanded[sIdx] !== false;
 
-        const sheetIcon = document.createElement('span');
-        sheetIcon.className = 'n1-exp-icon is-sheet';
-        sheetIcon.innerHTML = ICONS.sheet;
+          const sheetNode = document.createElement('div');
+          sheetNode.className = 'n1-exp-node';
+          sheetNode.dataset.sheetIdx = String(sIdx);
 
-        const sheetLabel = document.createElement('span');
-        sheetLabel.className = 'n1-exp-label';
-        sheetLabel.textContent = `シート ${sIdx + 1}`;
+          const sheetRow = document.createElement('div');
+          sheetRow.className = `n1-exp-row is-sheet${selectedKey === `sheet:${doc.id}:${sIdx}` ? ' is-selected' : ''}`;
+          sheetRow.setAttribute('role', 'treeitem');
+          sheetRow.setAttribute('aria-expanded', String(isSheetOpen));
+          sheetRow.dataset.nodeKind = 'sheet';
+          sheetRow.dataset.docId = doc.id;
+          sheetRow.dataset.sheetIdx = String(sIdx);
 
-        const hiddenInSheet = sheet.items.filter((e) => e.isHidden).length;
-        const sheetMeta = document.createElement('span');
-        sheetMeta.className = 'n1-exp-meta hide-on-hover';
-        const baseRange = sheet.visibleItems.length > 0
-          ? Model.formatPageRangeBadge(sheet.pageNums)
-          : '全除外';
-        sheetMeta.textContent = hiddenInSheet > 0 ? `${baseRange} · -${hiddenInSheet}` : baseRange;
-        sheetMeta.title = hiddenInSheet > 0
-          ? `表示 ${sheet.visibleItems.length}枠 / 除外 ${hiddenInSheet}頁`
-          : `表示 ${sheet.visibleItems.length}枠`;
+          const sheetChevron = document.createElement('button');
+          sheetChevron.type = 'button';
+          sheetChevron.className = `n1-exp-chevron${isSheetOpen ? ' is-open' : ''}`;
+          sheetChevron.setAttribute('aria-label', 'シートを展開/折りたたみ');
+          sheetChevron.innerHTML = ICONS.chevron;
+          sheetChevron.addEventListener('click', (e) => {
+            e.stopPropagation();
+            doc.sheetExpanded[sIdx] = !isSheetOpen;
+            callbacks.onTreeChanged();
+          });
 
-        const sheetActions = document.createElement('span');
-        sheetActions.className = 'n1-exp-actions';
-        sheetActions.appendChild(
-          createActionButton(ICONS.up, 'シートを上に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx - 1, 'before'), sIdx === 0)
-        );
-        sheetActions.appendChild(
-          createActionButton(ICONS.down, 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
-        );
+          const sheetGrip = document.createElement('span');
+          sheetGrip.className = 'n1-exp-grip';
+          sheetGrip.innerHTML = ICONS.grip;
+          sheetGrip.title = 'ドラッグしてシートの順序を変更';
 
-        sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetMeta, sheetActions);
-        sheetRow.addEventListener('click', () => {
-          callbacks.onSelect(`sheet:${doc.id}:${sIdx}`, `#sheet-${doc.id}-${sIdx}`);
-        });
+          const sheetIcon = document.createElement('span');
+          sheetIcon.className = 'n1-exp-icon is-sheet';
+          sheetIcon.innerHTML = ICONS.sheet;
 
-        attachDragHandlers(
-          container,
-          sheetRow,
-          { kind: 'sheet', docId: doc.id, sheetIdx: sIdx },
-          (p) => p.kind === 'sheet' && p.docId === doc.id && p.sheetIdx !== sIdx,
-          (p, pos) => callbacks.onMoveSheet(doc, p.sheetIdx, sIdx, pos)
-        );
+          const sheetLabel = document.createElement('span');
+          sheetLabel.className = 'n1-exp-label';
+          sheetLabel.textContent = `シート ${sIdx + 1}`;
 
-        sheetNode.appendChild(sheetRow);
+          const hiddenInSheet = sheet.items.filter((e) => e.isHidden).length;
+          const sheetMeta = document.createElement('span');
+          sheetMeta.className = 'n1-exp-meta hide-on-hover';
+          const baseRange = sheet.visibleItems.length > 0
+            ? Model.formatPageRangeBadge(sheet.pageNums)
+            : '全除外';
+          sheetMeta.textContent = hiddenInSheet > 0 ? `${baseRange} · -${hiddenInSheet}` : baseRange;
+          sheetMeta.title = hiddenInSheet > 0
+            ? `表示 ${sheet.visibleItems.length}枠 / 除外 ${hiddenInSheet}頁`
+            : `表示 ${sheet.visibleItems.length}枠`;
 
-        // Level 3 Container: Page / Blank / Hidden Items inside Sheet
-        const sheetChildren = document.createElement('div');
-        sheetChildren.className = `n1-exp-children${isSheetOpen ? '' : ' collapsed'}`;
-        sheetChildren.setAttribute('role', 'group');
-
-        entries.forEach((entry) => {
-          const it = entry.item;
-          const itemRow = document.createElement('div');
-          const rowClasses = ['n1-exp-row', 'is-item'];
-          if (selectedKey === `item:${it.uid}`) rowClasses.push('is-selected');
-          if (entry.isHidden || entry.isRangeExcluded) rowClasses.push('is-item-hidden');
-          itemRow.className = rowClasses.join(' ');
-          itemRow.setAttribute('role', 'treeitem');
-          itemRow.dataset.nodeKind = 'item';
-          itemRow.dataset.docId = doc.id;
-          itemRow.dataset.itemUid = it.uid;
-
-          const itemGrip = document.createElement('span');
-          itemGrip.className = 'n1-exp-grip';
-          itemGrip.innerHTML = ICONS.grip;
-          itemGrip.title = 'ドラッグしてページ順序を変更';
-
-          const itemIcon = document.createElement('span');
-          const itemLabel = document.createElement('span');
-          itemLabel.className = 'n1-exp-label';
-
-          const pills = [];
-
-          if (entry.isHidden) {
-            itemIcon.className = 'n1-exp-icon is-hidden';
-            itemIcon.innerHTML = ICONS.eyeOff;
-            itemLabel.textContent = it.type === 'blank' ? '空白頁' : `P.${it.pageIndex + 1}`;
-            const p = document.createElement('span');
-            p.className = 'n1-exp-pill is-hidden';
-            p.textContent = '除外';
-            pills.push(p);
-          } else if (it.type === 'blank') {
-            itemIcon.className = 'n1-exp-icon is-blank';
-            itemIcon.innerHTML = ICONS.blank;
-            itemLabel.textContent = '空白頁';
-            const p = document.createElement('span');
-            p.className = 'n1-exp-pill is-blank';
-            p.textContent = '空白';
-            pills.push(p);
-          } else if (it.isDuplicate || entry.copyNumber > 1) {
-            itemIcon.className = 'n1-exp-icon is-duplicate';
-            itemIcon.innerHTML = ICONS.duplicate;
-            itemLabel.textContent = `P.${it.pageIndex + 1}`;
-            const p = document.createElement('span');
-            p.className = 'n1-exp-pill is-dup';
-            p.textContent = entry.copyNumber > 1 ? `複製 [${entry.copyNumber}]` : '複製';
-            pills.push(p);
-          } else {
-            itemIcon.className = 'n1-exp-icon is-page';
-            itemIcon.innerHTML = ICONS.page;
-            itemLabel.textContent = `P.${it.pageIndex + 1}`;
-          }
-
-          if (entry.isRangeExcluded && !entry.isHidden) {
-            const p = document.createElement('span');
-            p.className = 'n1-exp-pill is-hidden';
-            p.textContent = '範囲外';
-            pills.push(p);
-          }
-
-          const itemActions = document.createElement('span');
-          itemActions.className = 'n1-exp-actions';
-
-          itemActions.appendChild(
-            createActionButton(ICONS.up, '上に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, -1), entry.itemIndex === 0)
+          const sheetActions = document.createElement('span');
+          sheetActions.className = 'n1-exp-actions';
+          sheetActions.appendChild(
+            createActionButton(ICONS.up, 'シートを上に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx - 1, 'before'), sIdx === 0)
           );
-          itemActions.appendChild(
-            createActionButton(ICONS.down, '下に移動', '', () => callbacks.onMoveItemOffset(doc, it.uid, 1), entry.itemIndex === doc.items.length - 1)
+          sheetActions.appendChild(
+            createActionButton(ICONS.down, 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
           );
 
-          if (it.type === 'page') {
-            itemActions.appendChild(
-              createActionButton(ICONS.duplicate, 'このページを複製', '', () => callbacks.onDuplicateItem(doc, it.uid))
-            );
-            itemActions.appendChild(
-              createActionButton(ICONS.plusBlank, '前に空白頁を挿入', '', () => callbacks.onInsertBlank(doc, it.uid))
-            );
-            itemActions.appendChild(
-              createActionButton(
-                entry.isHidden ? ICONS.eye : ICONS.eyeOff,
-                entry.isHidden ? 'このページを復元 (表示)' : 'このページを除外 (非表示)',
-                entry.isHidden ? '' : 'is-danger',
-                () => callbacks.onToggleHideItem(doc, it.uid)
-              )
-            );
-            if (it.isDuplicate) {
-              itemActions.appendChild(
-                createActionButton(ICONS.trash, '複製ページを削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
-              );
-            }
-          } else if (it.type === 'blank') {
-            itemActions.appendChild(
-              createActionButton(ICONS.trash, '空白頁を削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
-            );
-          }
-
-          itemRow.append(itemGrip, itemIcon, itemLabel, ...pills, itemActions);
-          itemRow.addEventListener('click', () => {
-            const selector = (!entry.isHidden && !entry.isRangeExcluded)
-              ? `[data-item-uid="${it.uid}"]`
-              : `#sheet-${doc.id}-${sIdx}`;
-            callbacks.onSelect(`item:${it.uid}`, selector);
+          sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetMeta, sheetActions);
+          sheetRow.addEventListener('click', () => {
+            callbacks.onSelect(`sheet:${doc.id}:${sIdx}`, `#sheet-${doc.id}-${sIdx}`);
           });
 
           attachDragHandlers(
             container,
-            itemRow,
-            { kind: 'item', docId: doc.id, uid: it.uid },
-            (p) => p.kind === 'item' && p.docId === doc.id && p.uid !== it.uid,
-            (p, pos) => callbacks.onMoveItem(doc, p.uid, it.uid, pos)
+            sheetRow,
+            { kind: 'sheet', docId: doc.id, sheetIdx: sIdx },
+            (p) => p.kind === 'sheet' && p.docId === doc.id && p.sheetIdx !== sIdx,
+            (p, pos) => callbacks.onMoveSheet(doc, p.sheetIdx, sIdx, pos)
           );
 
-          sheetChildren.appendChild(itemRow);
-        });
+          sheetNode.appendChild(sheetRow);
 
-        sheetNode.appendChild(sheetChildren);
-        docChildren.appendChild(sheetNode);
-      });
+          // Level 3 Container: Page / Blank / Hidden Items inside Sheet
+          const sheetChildren = document.createElement('div');
+          sheetChildren.className = `n1-exp-children${isSheetOpen ? '' : ' collapsed'}`;
+          sheetChildren.setAttribute('role', 'group');
+
+          entries.forEach((entry) => {
+            sheetChildren.appendChild(buildItemRow(doc, entry, sIdx));
+          });
+
+          sheetNode.appendChild(sheetChildren);
+          docChildren.appendChild(sheetNode);
+        });
+      }
 
       docNode.appendChild(docChildren);
       frag.appendChild(docNode);
@@ -436,6 +494,7 @@
 
   root.N1ExplorerUI = {
     ICONS,
+    formatShortSourceName,
     renderExplorerTree
   };
 })(window);

@@ -38,6 +38,8 @@
 
   // State
   let documents = [];
+  // Source PDF pool: keeps pdfDoc & buffer alive while any page in any document references it
+  const sourcePool = new Map();
   let selectedKey = '';
   let explorerSearchQuery = '';
 
@@ -370,7 +372,8 @@
       offCanvas.height = 0;
       if (typeof page.cleanup === 'function') page.cleanup();
 
-      if (!documents.some((d) => d.id === docIdSnapshot && d.pdfDoc === pdfSnapshot)) {
+      const liveSource = getSourceDoc(docIdSnapshot);
+      if (!liveSource || liveSource.pdfDoc !== pdfSnapshot) {
         return null;
       }
 
@@ -385,6 +388,47 @@
 
     inFlightRenders.set(key, promise);
     return promise;
+  }
+
+  function registerSourceDoc(doc) {
+    if (!doc || !doc.id) return;
+    sourcePool.set(doc.id, {
+      id: doc.id,
+      name: doc.name,
+      pdfDoc: doc.pdfDoc,
+      buffer: doc.buffer
+    });
+  }
+
+  function getSourceDoc(sourceDocId) {
+    if (!sourceDocId) return null;
+    if (sourcePool.has(sourceDocId)) return sourcePool.get(sourceDocId);
+    return documents.find((d) => d.id === sourceDocId) || null;
+  }
+
+  async function pruneUnusedSources() {
+    const referenced = new Set();
+    for (const doc of documents) {
+      referenced.add(doc.id);
+      for (const item of doc.items) {
+        if (item.type === 'page' && item.sourceDocId) {
+          referenced.add(item.sourceDocId);
+        }
+      }
+    }
+    const staleEntries = [];
+    for (const [srcId, entry] of sourcePool.entries()) {
+      if (!referenced.has(srcId)) {
+        sourcePool.delete(srcId);
+        clearDocPageCache(srcId);
+        staleEntries.push(entry);
+      }
+    }
+    for (const entry of staleEntries) {
+      if (entry.pdfDoc && typeof entry.pdfDoc.destroy === 'function') {
+        try { await entry.pdfDoc.destroy(); } catch (_) {}
+      }
+    }
   }
 
   // IndexedDB Multi-PDF Cache Helpers
@@ -445,13 +489,17 @@
 
   async function clearAllDocuments({ silent = false } = {}) {
     renderToken++;
+    const oldSources = Array.from(sourcePool.values());
     const oldDocs = documents.slice();
     documents = [];
+    sourcePool.clear();
     selectedKey = '';
     clearPageCache();
 
-    for (const d of oldDocs) {
-      if (d.pdfDoc && typeof d.pdfDoc.destroy === 'function') {
+    const destroyed = new Set();
+    for (const d of [...oldSources, ...oldDocs]) {
+      if (d && d.pdfDoc && !destroyed.has(d.pdfDoc) && typeof d.pdfDoc.destroy === 'function') {
+        destroyed.add(d.pdfDoc);
         try { await d.pdfDoc.destroy(); } catch (_) {}
       }
     }
@@ -468,10 +516,7 @@
     const idx = documents.findIndex((d) => d.id === docId);
     if (idx === -1) return;
     const [removed] = documents.splice(idx, 1);
-    clearDocPageCache(docId);
-    if (removed.pdfDoc && typeof removed.pdfDoc.destroy === 'function') {
-      try { await removed.pdfDoc.destroy(); } catch (_) {}
-    }
+    await pruneUnusedSources();
 
     await persistDocumentsToCache();
     if (documents.length === 0) {
@@ -545,6 +590,7 @@
           pdfDoc,
           buffer: keptBuffer
         });
+        registerSourceDoc(doc);
         documents.push(doc);
         addedCount++;
         addedPages += pdfDoc.numPages;
@@ -621,6 +667,7 @@
       container: explorerTreeEl,
       documents,
       computedByDocId,
+      slotsPerSheet: gridCols * gridRows,
       searchQuery: explorerSearchQuery,
       selectedKey,
       formatBytes,
@@ -646,6 +693,18 @@
         onMoveItem: (doc, fromUid, toUid, pos) => {
           if (Model.moveItemInDoc(doc, fromUid, toUid, pos)) scheduleRender(0);
         },
+        onMoveItemAcrossDocs: (fromDocId, fromUid, toDocId, toUid, pos) => {
+          if (Model.moveItemAcrossDocs(documents, fromDocId, fromUid, toDocId, toUid, pos)) {
+            pruneUnusedSources();
+            scheduleRender(0);
+          }
+        },
+        onAppendItemToDoc: (fromDocId, fromUid, toDocId) => {
+          if (Model.appendItemToDoc(documents, fromDocId, fromUid, toDocId)) {
+            pruneUnusedSources();
+            scheduleRender(0);
+          }
+        },
         onMoveItemOffset: (doc, uid, delta) => {
           if (Model.moveItemByOffset(doc, uid, delta)) scheduleRender(0);
         },
@@ -663,6 +722,7 @@
         },
         onRemoveItem: (doc, uid) => {
           Model.removeItem(doc, uid);
+          pruneUnusedSources();
           scheduleRender(0);
         }
       }
@@ -912,7 +972,7 @@
     if (myToken !== renderToken || img.dataset.loaded === '1') return;
     const docId = img.dataset.docId || '';
     const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
-    const doc = documents.find((d) => d.id === docId);
+    const doc = getSourceDoc(docId);
     if (!doc || !Number.isFinite(pageIndex)) return;
     img.dataset.loaded = '1';
     try {
@@ -948,10 +1008,13 @@
       for (const sheet of info.sheets) {
         for (const entry of sheet.visibleItems) {
           if (entry.item.type === 'page') {
-            const k = `${doc.id}:${entry.item.pageIndex}`;
+            const srcId = entry.item.sourceDocId || doc.id;
+            const srcDoc = getSourceDoc(srcId);
+            if (!srcDoc) continue;
+            const k = `${srcId}:${entry.item.pageIndex}`;
             if (!seen.has(k)) {
               seen.add(k);
-              decodeTasks.push({ doc, pageIndex: entry.item.pageIndex });
+              decodeTasks.push({ doc: srcDoc, pageIndex: entry.item.pageIndex });
             }
           }
         }
@@ -999,7 +1062,7 @@
             <span class="n1-exp-icon is-pdf">${ExplorerUI.ICONS.pdf}</span>
             <span class="n1-doc-divider-name"></span>
           </span>
-          <span class="n1-doc-divider-meta">${info.activePageCount}頁 · ${activeSheets.length}シート</span>
+          <span class="n1-doc-divider-meta">${slotsPerSheet === 1 ? `${info.activePageCount}頁` : `${info.activePageCount}頁 · ${activeSheets.length}シート`}</span>
         `;
         divider.querySelector('.n1-doc-divider-name').textContent = doc.name;
         frag.appendChild(divider);
@@ -1100,16 +1163,18 @@
 
           if (slotItem) {
             if (slotItem.type === 'page') {
-              const cached = pageBitmapCache.get(getCacheKey(doc.id, slotItem.pageIndex));
+              const srcId = slotItem.sourceDocId || doc.id;
+              const srcName = slotItem.sourceDocName || doc.name;
+              const cached = pageBitmapCache.get(getCacheKey(srcId, slotItem.pageIndex));
               const img = document.createElement('img');
               img.className = 'page-preview-img';
-              img.alt = `${doc.name} ページ ${slotItem.pageIndex + 1}`;
+              img.alt = `${srcName} ページ ${slotItem.pageIndex + 1}`;
               img.style.transform = `scale(${globalScale})`;
               if (cached && cached.url) {
                 img.src = cached.url;
                 img.dataset.loaded = '1';
               } else {
-                img.dataset.docId = doc.id;
+                img.dataset.docId = srcId;
                 img.dataset.pageIndex = String(slotItem.pageIndex);
                 slotEl.classList.add('is-loading');
                 lazyImages.push(img);
@@ -1127,6 +1192,16 @@
                 badge.textContent = `複製 [${entry.copyNumber}]`;
                 slotEl.appendChild(badge);
                 img.classList.add('is-duplicate');
+              }
+
+              if (entry.isForeign && srcName) {
+                const srcBadge = document.createElement('div');
+                srcBadge.className = 'slot-source-badge';
+                srcBadge.textContent = typeof ExplorerUI.formatShortSourceName === 'function'
+                  ? ExplorerUI.formatShortSourceName(srcName, 14)
+                  : srcName;
+                srcBadge.title = `元PDF: ${srcName} (P.${slotItem.pageIndex + 1})`;
+                slotEl.appendChild(srcBadge);
               }
 
               const tbContent = slotToolbarTemplate.content.cloneNode(true);
@@ -1246,33 +1321,43 @@
     }
     if (totalOutputSheets === 0) return null;
 
-    let completedSheets = 0;
-    let globalSheetIdx = 0;
+    // Pre-collect needed page indices grouped by sourceDocId across all active sheets
+    // so each unique source PDF is loaded and batch-embedded ONCE (preserving shared resource dedup)
+    const indicesBySourceId = new Map();
+    for (const { doc, activeSheets } of activeDocEntries) {
+      for (const sheet of activeSheets) {
+        for (const { item } of sheet.visibleItems) {
+          if (item.type !== 'page') continue;
+          const srcId = item.sourceDocId || doc.id;
+          if (!indicesBySourceId.has(srcId)) indicesBySourceId.set(srcId, new Set());
+          indicesBySourceId.get(srcId).add(item.pageIndex);
+        }
+      }
+    }
 
-    for (let docIdx = 0; docIdx < activeDocEntries.length; docIdx++) {
+    const sourceIds = Array.from(indicesBySourceId.keys());
+    const embeddedBySource = new Map();
+
+    for (let sIdx = 0; sIdx < sourceIds.length; sIdx++) {
       checkExportCancelled();
-      const { doc, activeSheets } = activeDocEntries[docIdx];
-
-      const pageIndicesSet = new Set();
-      activeSheets.forEach((sheet) => {
-        sheet.visibleItems.forEach(({ item }) => {
-          if (item.type === 'page') pageIndicesSet.add(item.pageIndex);
-        });
-      });
-      const sortedIndices = Array.from(pageIndicesSet).sort((a, b) => a - b);
+      const srcId = sourceIds[sIdx];
+      const srcEntry = getSourceDoc(srcId);
+      if (!srcEntry || !srcEntry.buffer) {
+        throw new Error('参照元のPDFデータが見つかりませんでした。再度PDFを読み込んでください。');
+      }
+      const sortedIndices = Array.from(indicesBySourceId.get(srcId)).sort((a, b) => a - b);
 
       setLoadingStage(
-        `ソースPDFを解析・埋め込み中 (${docIdx + 1} / ${activeDocEntries.length} ファイル)`,
-        `${doc.name} · 対象 ${sortedIndices.length} ページ → 出力 ${totalOutputSheets} シート`,
-        Math.round((completedSheets / totalOutputSheets) * 75)
+        `ソースPDFを解析・埋め込み中 (${sIdx + 1} / ${sourceIds.length} ファイル)`,
+        `${srcEntry.name} · 対象 ${sortedIndices.length} ページ → 出力 ${totalOutputSheets} シート`,
+        Math.round((sIdx / Math.max(1, sourceIds.length)) * 35)
       );
       await new Promise((r) => setTimeout(r, 0));
       checkExportCancelled();
 
-      const srcDoc = await PDFDocument.load(doc.buffer.slice(0));
+      const srcDoc = await PDFDocument.load(srcEntry.buffer.slice(0));
       checkExportCancelled();
 
-      // Batch embedPages in a single call per source PDF so shared fonts/images are copied ONCE
       const srcPages = [];
       const boundingBoxes = [];
       for (const idx of sortedIndices) {
@@ -1301,7 +1386,14 @@
       for (let k = 0; k < sortedIndices.length; k++) {
         indexMap[sortedIndices[k]] = embeddedPages[k];
       }
+      embeddedBySource.set(srcId, indexMap);
+    }
 
+    let completedSheets = 0;
+    let globalSheetIdx = 0;
+
+    for (let docIdx = 0; docIdx < activeDocEntries.length; docIdx++) {
+      const { doc, activeSheets } = activeDocEntries[docIdx];
       for (const sheet of activeSheets) {
         checkExportCancelled();
         const currentSheet = finalDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
@@ -1317,15 +1409,19 @@
         for (let i = 0; i < sheet.visibleItems.length; i++) {
           const item = sheet.visibleItems[i].item;
           if (item.type === 'page') {
+            const srcId = item.sourceDocId || doc.id;
+            const indexMap = embeddedBySource.get(srcId);
+            const embeddedPage = indexMap && indexMap[item.pageIndex];
+            if (!embeddedPage) continue;
             const col = layoutDirection === 'column' ? Math.floor(i / rows) : (i % cols);
             const row = layoutDirection === 'column' ? (i % rows) : Math.floor(i / cols);
             const x = gridOriginX + col * (cellW + gapPt);
             const y = gridOriginY + printableH - (row + 1) * cellH - row * gapPt;
-            currentSheet.drawPage(indexMap[item.pageIndex], { x, y, width: cellW, height: cellH });
+            currentSheet.drawPage(embeddedPage, { x, y, width: cellW, height: cellH });
           }
         }
         completedSheets++;
-        const pct = Math.round((completedSheets / totalOutputSheets) * 85);
+        const pct = 35 + Math.round((completedSheets / totalOutputSheets) * 50);
         setLoadingStage(
           `シートを構成中 (${completedSheets} / ${totalOutputSheets} シート)`,
           `配置済み ${totalVisibleSlots} ページ枠 · ${pct}%`,
@@ -1687,6 +1783,7 @@
     window.__N1_DEBUG__ = {
       getState: () => ({
         docCount: documents.length,
+        sourcePoolSize: sourcePool.size,
         documents: documents.map((d) => ({
           id: d.id,
           name: d.name,

@@ -1,7 +1,7 @@
 {
   "suite": {
     "name": "Web Tools",
-    "version": "2.3.1",
+    "version": "2.4.0",
     "copyright": "© 2026 Naoshi",
     "tagline": "ユーティリティと研究・解析ツールをまとめて管理",
     "portalIcon": "shared/icons/favicon-portal.svg"
@@ -26,7 +26,7 @@
       "icon": "shared/icons/favicon-pdf.svg",
       "navIcon": "file-text",
       "shortcut": "1",
-      "version": "2.3.1",
+      "version": "2.4.0",
       "description": "複数ページの PDF を 2-up / 4-up / 6-up / 8-up などの任意の格子に割付・集約し、区切り線や余白を調整して出力します。",
       "tags": [
         "PDF",
