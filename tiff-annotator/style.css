@@ -1,3 +1,5 @@
+/* App-scoped styles (isolated in @layer app above T3 base/layout/components) */
+@layer app {
 /* ==========================================================================
    TIFF Annotator v2.2.0 — Component Styles (Built on Web Tools Unified T3 UI v2.2.0)
    ========================================================================== */
@@ -828,4 +830,5 @@
     right: 10px;
     bottom: 10px;
   }
+}
 }
