@@ -16,6 +16,7 @@
   const LAST_FILE_CACHE_KEY = 'a3pdf-last-file';
   const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
 
+  const PDFJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
   const PREVIEW_MAX_WIDTH = 800;
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
@@ -42,7 +43,12 @@
   // LRU Bitmap Cache & Render Lifecycle
   const activeBlobUrls = new Set();
   const pageBitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
-    ? window.KonLabT3.createLRUMap(256)
+    ? window.KonLabT3.createLRUMap(256, (_, entry) => {
+        if (entry && entry.url) {
+          URL.revokeObjectURL(entry.url);
+          activeBlobUrls.delete(entry.url);
+        }
+      })
     : new Map();
   const inFlightRenders = new Map();
   let pageLazyObserver = null;
@@ -389,7 +395,7 @@
     clearPageCache();
     if (originalPdfDoc && typeof originalPdfDoc.destroy === 'function') {
       try {
-        originalPdfDoc.destroy();
+        await originalPdfDoc.destroy();
       } catch (_) {}
     }
     currentFileName = '';
@@ -677,21 +683,35 @@
 
   // Core PDF Buffer Loader
   async function loadPdfFromBuffer(rawBuffer, fileName, opts = {}) {
+    if (typeof window.pdfjsLib === 'undefined') {
+      notify('PDF.js ライブラリの読み込みに失敗しました。再読み込みしてください。', 'error');
+      return;
+    }
     const myLoadToken = ++loadToken;
     renderToken++;
+    let currentLoadingTask = null;
     showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...', {
       subtext: fileName || '準備中...',
       onCancel: () => {
         loadToken++;
         renderToken++;
+        if (currentLoadingTask && typeof currentLoadingTask.destroy === 'function') {
+          try { currentLoadingTask.destroy(); } catch (_) {}
+        }
         hideLoading();
         notify('PDFの読み込みを中止しました', 'info');
       }
     });
 
     try {
-      const keptBuffer = rawBuffer.slice(0);
-      const loadingTask = pdfjsLib.getDocument({ data: keptBuffer.slice(0) });
+      const keptBuffer = rawBuffer;
+      const loadingTask = pdfjsLib.getDocument({
+        data: new Uint8Array(keptBuffer.slice(0)),
+        cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
+        cMapPacked: true,
+        standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`
+      });
+      currentLoadingTask = loadingTask;
       const nextDoc = await loadingTask.promise;
 
       if (myLoadToken !== loadToken) {
@@ -730,8 +750,6 @@
 
       if (opts.fromCache) {
         cacheStatusText = `復元済 (${formatBytes(keptBuffer.byteLength)})`;
-      } else {
-        await cacheLastPdf(keptBuffer, fileName);
       }
 
       if (myLoadToken !== loadToken) return;
@@ -739,6 +757,12 @@
       updateExportButtonsDisabled();
       updateSummaryUI();
       await renderLayout();
+
+      if (!opts.fromCache) {
+        cacheLastPdf(keptBuffer, fileName)
+          .then(() => updateSummaryUI())
+          .catch(() => {});
+      }
 
       if (myLoadToken !== loadToken) return;
 
@@ -1348,6 +1372,7 @@
 
   async function generatePrintPdf() {
     if (!currentPdfBuffer || isExporting) return;
+    const printWin = window.open('', '_blank');
     setExportBusy(true);
     startExportLoading('印刷用A3 PDFを生成中...');
 
@@ -1356,10 +1381,17 @@
       if (!blob) throw new Error('出力するページがありません。');
 
       const url = URL.createObjectURL(blob);
-      window.open(url, '_blank');
-      setTimeout(() => URL.revokeObjectURL(url), 60000);
+      if (printWin && !printWin.closed) {
+        printWin.location.href = url;
+      } else {
+        window.open(url, '_blank');
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 120000);
       notify('印刷用PDFを別タブで開きました', 'success');
     } catch (err) {
+      if (printWin && !printWin.closed) {
+        try { printWin.close(); } catch (_) {}
+      }
       if (err && err.isCancel) {
         notify('印刷用A3 PDFの生成を中止しました', 'info');
       } else {
@@ -1393,6 +1425,9 @@
 
   // Initialization
   function init() {
+    if (typeof window.pdfjsLib !== 'undefined') {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
+    }
     restoreSettings();
     syncAllControlsFromState();
     updateSummaryUI();

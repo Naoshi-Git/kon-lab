@@ -1989,6 +1989,8 @@
         (blob) => {
           if (blob) {
             triggerBlobDownload(blob, `${file.name}_annotated.jpg`);
+          } else {
+            notify('画像の書き出しに失敗しました（解像度がブラウザ上限を超えている可能性があります）', 'error');
           }
           expCanvas.width = 0;
           expCanvas.height = 0;
@@ -2626,6 +2628,16 @@
       ro.observe(dom.mainView);
     }
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('pagehide', () => {
+      if (sessionSaveTimer !== null) {
+        clearTimeout(sessionSaveTimer);
+        sessionSaveTimer = null;
+        saveSessionToCache();
+      }
+      if (bitmapCache && typeof bitmapCache.clear === 'function') {
+        bitmapCache.clear();
+      }
+    });
 
     resizeCanvas();
     updateAllUI();

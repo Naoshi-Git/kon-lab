@@ -42,7 +42,11 @@ code {
   border-radius: 5px;
 }
 
-/* Custom subtle scrollbars */
+/* Custom subtle scrollbars (Firefox + WebKit) */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--t3-border-strong) transparent;
+}
 ::-webkit-scrollbar {
   width: 7px;
   height: 7px;

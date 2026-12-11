@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.4.0';
+  const SUITE_VERSION = '2.5.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -160,7 +160,8 @@
           }
         };
         req.onsuccess = () => resolve(req.result);
-        req.onerror = () => resolve(null);
+        req.onerror = () => { dbPromise = null; resolve(null); };
+        req.onblocked = () => { dbPromise = null; resolve(null); };
       } catch (_) {
         resolve(null);
       }
@@ -257,11 +258,18 @@
       return new Promise((resolve) => {
         try {
           const tx = db.transaction(IDB_STORE, 'readonly');
-          const req = tx.objectStore(IDB_STORE).getAll();
-          req.onsuccess = () => {
-            const rows = req.result || [];
-            const totalBytes = rows.reduce((s, r) => s + (r.size || 0), 0);
-            resolve({ count: rows.length, totalBytes });
+          const req = tx.objectStore(IDB_STORE).openCursor();
+          let count = 0;
+          let totalBytes = 0;
+          req.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              count += 1;
+              totalBytes += (cursor.value && cursor.value.size) || 0;
+              cursor.continue();
+            } else {
+              resolve({ count, totalBytes });
+            }
           };
           req.onerror = () => resolve({ count: 0, totalBytes: 0 });
         } catch (_) {
@@ -276,14 +284,24 @@
       const rows = await new Promise((resolve) => {
         try {
           const tx = db.transaction(IDB_STORE, 'readonly');
-          const req = tx.objectStore(IDB_STORE).getAll();
-          req.onsuccess = () => resolve(req.result || []);
+          const req = tx.objectStore(IDB_STORE).openCursor();
+          const metas = [];
+          req.onsuccess = (e) => {
+            const cursor = e.target.result;
+            if (cursor) {
+              const v = cursor.value || {};
+              metas.push({ key: v.key, size: v.size || 0, updatedAt: v.updatedAt || 0 });
+              cursor.continue();
+            } else {
+              resolve(metas);
+            }
+          };
           req.onerror = () => resolve([]);
         } catch (_) {
           resolve([]);
         }
       });
-      let total = rows.reduce((s, r) => s + (r.size || 0), 0);
+      let total = rows.reduce((s, r) => s + r.size, 0);
       if (total <= MAX_CACHE_BYTES) return;
       rows.sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
       const toDelete = [];
@@ -330,6 +348,12 @@
       },
       has(key) {
         return map.has(key);
+      },
+      keys() {
+        return map.keys();
+      },
+      [Symbol.iterator]() {
+        return map[Symbol.iterator]();
       },
       delete(key) {
         if (!map.has(key)) return false;

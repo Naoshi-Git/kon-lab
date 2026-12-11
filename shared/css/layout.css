@@ -8,7 +8,8 @@
 .t3-shell {
   display: flex;
   height: 100vh;
-  width: 100vw;
+  height: 100dvh;
+  width: 100%;
   overflow: hidden;
   background: var(--t3-bg);
 }
@@ -106,6 +107,7 @@
   padding: 0 16px;
   border-bottom: 1px solid var(--t3-border);
   background: var(--t3-backdrop);
+  -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
   display: flex;
   align-items: center;
@@ -308,7 +310,7 @@
   min-width: 240px;
   max-width: 440px;
   flex: 0 0 auto;
-  background: var(--t3-bg-sidebar);
+  background: var(--t3-sidebar-bg);
   border-left: 1px solid var(--t3-border);
   display: flex;
   flex-direction: column;
@@ -391,7 +393,7 @@ body.t3-drawer-resizing .t3-floating-popover {
 @media (max-width: 960px) {
   .t3-right-drawer {
     position: fixed;
-    top: var(--t3-header-h);
+    top: var(--t3-topbar-h, 52px);
     right: 0;
     bottom: 0;
     width: min(320px, 88vw) !important;

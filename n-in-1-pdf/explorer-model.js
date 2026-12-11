@@ -55,7 +55,9 @@
       buffer,
       items,
       expanded: true,
-      sheetExpanded: {} // sheetIndexInDoc -> boolean (defaults to true)
+      sheetExpanded: {}, // sheetIndexInDoc -> boolean (defaults to true)
+      _originSlots: null,
+      _originSheetByUid: {}
     };
   }
 
@@ -211,6 +213,38 @@
 
     if (current && current.items.length > 0) {
       sheets.push(current);
+    }
+
+    // Track original sheet numbers per slotsPerSheet so reordering sheets visibly shows original Sheet No
+    if (doc._originSlots !== slots || !doc._originSheetByUid) {
+      doc._originSlots = slots;
+      doc._originSheetByUid = {};
+    }
+    const originMap = doc._originSheetByUid;
+    for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
+      const sh = sheets[sIdx];
+      let assignedNo = null;
+      for (const e of sh.visibleItems) {
+        if (originMap[e.item.uid]) {
+          assignedNo = originMap[e.item.uid];
+          break;
+        }
+      }
+      if (!assignedNo) {
+        for (const e of sh.items) {
+          if (originMap[e.item.uid]) {
+            assignedNo = originMap[e.item.uid];
+            break;
+          }
+        }
+      }
+      const finalNo = assignedNo || (sIdx + 1);
+      sh.originalSheetNo = finalNo;
+      for (const e of sh.items) {
+        if (!originMap[e.item.uid]) {
+          originMap[e.item.uid] = finalNo;
+        }
+      }
     }
 
     return {

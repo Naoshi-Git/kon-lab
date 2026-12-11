@@ -24,6 +24,48 @@
   };
 
   let dragPayload = null;
+  let dragCollapseSnapshot = null;
+
+  function collapseForDrag(container, payload) {
+    if (!container || !payload) return;
+    if (payload.kind === 'doc') {
+      const snap = [];
+      container.querySelectorAll('.n1-exp-row.is-doc').forEach((row) => {
+        const node = row.parentElement;
+        const children = node ? node.querySelector(':scope > .n1-exp-children') : null;
+        const chev = row.querySelector(':scope > .n1-exp-chevron');
+        const wasOpen = children ? !children.classList.contains('collapsed') : false;
+        snap.push({ row, children, chev, wasOpen });
+        if (children) children.classList.add('collapsed');
+        if (chev) chev.classList.remove('is-open');
+        row.setAttribute('aria-expanded', 'false');
+      });
+      dragCollapseSnapshot = snap;
+    } else if (payload.kind === 'sheet') {
+      const snap = [];
+      container.querySelectorAll(`.n1-exp-row.is-sheet[data-doc-id="${payload.docId}"]`).forEach((row) => {
+        const node = row.parentElement;
+        const children = node ? node.querySelector(':scope > .n1-exp-children') : null;
+        const chev = row.querySelector(':scope > .n1-exp-chevron');
+        const wasOpen = children ? !children.classList.contains('collapsed') : false;
+        snap.push({ row, children, chev, wasOpen });
+        if (children) children.classList.add('collapsed');
+        if (chev) chev.classList.remove('is-open');
+        row.setAttribute('aria-expanded', 'false');
+      });
+      dragCollapseSnapshot = snap;
+    }
+  }
+
+  function restoreDragCollapse() {
+    if (!dragCollapseSnapshot) return;
+    for (const entry of dragCollapseSnapshot) {
+      if (entry.children) entry.children.classList.toggle('collapsed', !entry.wasOpen);
+      if (entry.chev) entry.chev.classList.toggle('is-open', entry.wasOpen);
+      if (entry.row) entry.row.setAttribute('aria-expanded', String(entry.wasOpen));
+    }
+    dragCollapseSnapshot = null;
+  }
 
   function formatShortSourceName(name, maxLen = 11) {
     const base = String(name || '').replace(/\.pdf$/i, '').trim() || 'PDF';
@@ -64,12 +106,18 @@
       } catch (_) {
         // ignore
       }
+      if (payload.kind === 'doc' || payload.kind === 'sheet') {
+        requestAnimationFrame(() => {
+          if (dragPayload === payload) collapseForDrag(container, payload);
+        });
+      }
     });
 
     rowEl.addEventListener('dragend', () => {
       dragPayload = null;
       rowEl.classList.remove('is-dragging');
       clearDropHighlights(container);
+      restoreDragCollapse();
     });
 
     rowEl.addEventListener('dragover', (e) => {
@@ -101,6 +149,7 @@
       const activePayload = dragPayload;
       dragPayload = null;
       clearDropHighlights(container);
+      restoreDragCollapse();
       if (mode === 'into') {
         onDropAction(activePayload, 'into');
       } else {
@@ -142,6 +191,7 @@
       if (entry.isHidden || entry.isRangeExcluded) rowClasses.push('is-item-hidden');
       itemRow.className = rowClasses.join(' ');
       itemRow.setAttribute('role', 'treeitem');
+      itemRow.tabIndex = 0;
       itemRow.dataset.nodeKind = 'item';
       itemRow.dataset.docId = doc.id;
       itemRow.dataset.itemUid = it.uid;
@@ -304,6 +354,7 @@
       const docRow = document.createElement('div');
       docRow.className = `n1-exp-row is-doc${selectedKey === `doc:${doc.id}` ? ' is-selected' : ''}`;
       docRow.setAttribute('role', 'treeitem');
+      docRow.tabIndex = 0;
       docRow.setAttribute('aria-expanded', String(Boolean(doc.expanded || q)));
       docRow.dataset.nodeKind = 'doc';
       docRow.dataset.docId = doc.id;
@@ -402,6 +453,7 @@
           const sheetRow = document.createElement('div');
           sheetRow.className = `n1-exp-row is-sheet${selectedKey === `sheet:${doc.id}:${sIdx}` ? ' is-selected' : ''}`;
           sheetRow.setAttribute('role', 'treeitem');
+          sheetRow.tabIndex = 0;
           sheetRow.setAttribute('aria-expanded', String(isSheetOpen));
           sheetRow.dataset.nodeKind = 'sheet';
           sheetRow.dataset.docId = doc.id;
@@ -427,9 +479,13 @@
           sheetIcon.className = 'n1-exp-icon is-sheet';
           sheetIcon.innerHTML = ICONS.sheet;
 
+          const origNo = sheet.originalSheetNo || (sIdx + 1);
           const sheetLabel = document.createElement('span');
           sheetLabel.className = 'n1-exp-label';
-          sheetLabel.textContent = `シート ${sIdx + 1}`;
+          sheetLabel.textContent = `シート ${origNo}`;
+          if (origNo !== sIdx + 1) {
+            sheetLabel.title = `元のシート ${origNo}（現在の出力順 #${sIdx + 1}）`;
+          }
 
           const hiddenInSheet = sheet.items.filter((e) => e.isHidden).length;
           const sheetMeta = document.createElement('span');
@@ -451,7 +507,20 @@
             createActionButton(ICONS.down, 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
           );
 
-          sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetMeta, sheetActions);
+          const sheetOrderPill = origNo !== sIdx + 1
+            ? (() => {
+                const pill = document.createElement('span');
+                pill.className = 'n1-exp-pill is-order';
+                pill.textContent = `#${sIdx + 1}`;
+                pill.title = `出力順 #${sIdx + 1}`;
+                return pill;
+              })()
+            : null;
+          if (sheetOrderPill) {
+            sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetOrderPill, sheetMeta, sheetActions);
+          } else {
+            sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetMeta, sheetActions);
+          }
           sheetRow.addEventListener('click', () => {
             callbacks.onSelect(`sheet:${doc.id}:${sIdx}`, `#sheet-${doc.id}-${sIdx}`);
           });
