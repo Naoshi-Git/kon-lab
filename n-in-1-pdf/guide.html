@@ -34,77 +34,10 @@
   <link rel="stylesheet" href="../shared/t3-ui.css">
   <link rel="stylesheet" href="styles.css">
 </head>
-<body data-app-name="PDF 使い方ガイド" data-app-version="2.2.0">
+<body data-app-name="PDF 使い方ガイド" data-app-version="2.3.0">
   <div class="t3-shell">
     <!-- Hierarchical Resizable Sidebar -->
-    <aside class="t3-sidebar" aria-label="ツールナビゲーション">
-      <div class="t3-sidebar-header">
-        <a href="../index.html" class="t3-brand" title="ポータルへ戻る">
-          <img src="../shared/icons/favicon-portal.svg" alt="" class="t3-brand-icon">
-          <span>Web Tools</span>
-        </a>
-        <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを閉じる" title="サイドバーを閉じる">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
-        </button>
-      </div>
-
-      <div class="t3-sidebar-body">
-        <div>
-          <div class="t3-nav-group-label">ポータル</div>
-          <nav class="t3-nav-list">
-            <a href="../index.html" class="t3-nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>
-              <span>すべてのツール</span>
-            </a>
-          </nav>
-        </div>
-
-        <div>
-          <div class="t3-nav-group-label">ユーティリティ</div>
-          <nav class="t3-nav-list">
-            <a href="./index.html" class="t3-nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>
-              <span>N-in-1 PDF</span>
-            </a>
-            <a href="./a3-index.html" class="t3-nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>
-              <span>A3拡大・見開きPDF</span>
-            </a>
-          </nav>
-        </div>
-
-        <div>
-          <div class="t3-nav-group-label">研究・解析</div>
-          <nav class="t3-nav-list">
-            <a href="../tiff-annotator/index.html" class="t3-nav-item">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
-              <span>TIFF アノテーター</span>
-            </a>
-          </nav>
-        </div>
-
-        <div>
-          <div class="t3-nav-group-label">目次</div>
-          <nav class="t3-nav-list">
-            <a href="#step-load" class="t3-nav-item">1. 読み込み・設定パネル</a>
-            <a href="#step-page-ops" class="t3-nav-item">2. 個別ページの調整</a>
-            <a href="#step-a3" class="t3-nav-item">3. A3拡大・見開きPDF</a>
-            <a href="#step-export" class="t3-nav-item">4. 書き出し・高品質印刷</a>
-            <a href="#step-privacy" class="t3-nav-item">5. ローカル処理・キャッシュ</a>
-          </nav>
-        </div>
-      </div>
-
-      <div class="t3-sidebar-icon-footer">
-        <div class="t3-sidebar-icon-group">
-          <button type="button" class="t3-icon-btn" data-t3-open-settings aria-label="設定" title="設定">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>
-          </button>
-          <button type="button" class="t3-icon-btn" data-t3-theme-cycle aria-label="テーマ切替" title="テーマ切替"></button>
-        </div>
-        <button type="button" class="t3-version-pill" data-t3-open-settings title="バージョン・設定">v2.2.0</button>
-      </div>
-    </aside>
+    <aside class="t3-sidebar" data-t3-sidebar data-active-app="guide" data-base-path="../" aria-label="ツールナビゲーション"></aside>
 
     <!-- Main Guide Content -->
     <main class="t3-main">

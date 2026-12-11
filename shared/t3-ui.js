@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.2.0';
+  const SUITE_VERSION = '2.3.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -541,66 +541,24 @@
   /* ========================================================================
      Floating Settings Popover & Docked Right Side Tab Drawer
      ======================================================================== */
-  function getDrawerTargetWidth(drawer) {
-    if (!drawer) return 304;
-    const cs = getComputedStyle(drawer);
-    const rawVar = cs.getPropertyValue('--t3-right-drawer-w').trim();
-    const parsedVar = parseInt(rawVar, 10);
-    if (Number.isFinite(parsedVar) && parsedVar >= 240 && parsedVar <= 440) {
-      return parsedVar;
-    }
-    const rectW = Math.round(drawer.getBoundingClientRect().width);
-    if (rectW >= 240 && rectW <= 440) return rectW;
-    return 304;
-  }
-
-  function syncPopoverRightOffset(opts) {
+  function syncPopoverRightOffset() {
     const drawer = document.querySelector('.t3-right-drawer');
     if (!drawer || drawer.classList.contains('collapsed') || global.innerWidth <= 960) {
       document.documentElement.style.setProperty('--t3-popover-right', '14px');
       return;
     }
-    const preferRect = opts && opts.preferRect;
-    let drawerW = getDrawerTargetWidth(drawer);
-    if (preferRect) {
-      const rectW = Math.round(drawer.getBoundingClientRect().width);
-      if (rectW >= 240) drawerW = rectW;
-    }
-    const maxOffset = Math.max(14, global.innerWidth - 260);
-    const rightPx = Math.min(drawerW + 14, maxOffset);
-    document.documentElement.style.setProperty('--t3-popover-right', `${rightPx}px`);
+    const rawVar = getComputedStyle(document.documentElement).getPropertyValue('--t3-right-drawer-w').trim();
+    const parsedVar = parseInt(rawVar, 10);
+    const rectW = Math.round(drawer.getBoundingClientRect().width);
+    const drawerW = rectW > 0 ? rectW : (Number.isFinite(parsedVar) ? parsedVar : 304);
+    document.documentElement.style.setProperty('--t3-popover-right', `${drawerW + 14}px`);
   }
 
   function initPopoversAndDrawers() {
-    const closeAllPopovers = () => {
-      document.querySelectorAll('.t3-floating-popover.open').forEach((p) => {
-        p.classList.remove('open');
-        const toggleBtn = document.querySelector(`[data-t3-popover-toggle="${p.id}"]`);
-        if (toggleBtn) {
-          toggleBtn.classList.remove('active');
-          toggleBtn.setAttribute('aria-expanded', 'false');
-        }
-      });
-    };
-
-    const collapseAllDrawers = () => {
-      document.querySelectorAll('.t3-right-drawer:not(.collapsed)').forEach((d) => {
-        d.classList.add('collapsed');
-        const toggleBtn = document.querySelector(`[data-t3-drawer-toggle="${d.id}"]`);
-        if (toggleBtn) {
-          toggleBtn.classList.remove('active');
-          toggleBtn.setAttribute('aria-expanded', 'false');
-        }
-      });
-    };
-
     try {
       const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
       if (Number.isFinite(saved) && saved >= 240 && saved <= 440) {
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${saved}px`);
-        document.querySelectorAll('.t3-right-drawer').forEach((d) => {
-          d.style.setProperty('--t3-right-drawer-w', `${saved}px`);
-        });
       }
     } catch (_) {
       // ignore
@@ -619,12 +577,8 @@
       syncBtn();
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
-        const willOpen = !pop.classList.contains('open');
-        if (willOpen && global.innerWidth <= 960) {
-          collapseAllDrawers();
-        }
         syncPopoverRightOffset();
-        pop.classList.toggle('open', willOpen);
+        pop.classList.toggle('open');
         syncBtn();
       });
       pop.querySelectorAll('[data-t3-popover-close]').forEach((closeBtn) => {
@@ -648,11 +602,7 @@
       };
       syncBtn();
       btn.addEventListener('click', () => {
-        const willOpen = drawer.classList.contains('collapsed');
-        if (willOpen && global.innerWidth <= 960) {
-          closeAllPopovers();
-        }
-        drawer.classList.toggle('collapsed', !willOpen);
+        drawer.classList.toggle('collapsed');
         syncBtn();
         global.dispatchEvent(new Event('resize'));
       });
@@ -663,25 +613,6 @@
           global.dispatchEvent(new Event('resize'));
         });
       });
-
-      drawer.addEventListener('transitionend', (e) => {
-        if (e.target === drawer && e.propertyName === 'width') {
-          syncPopoverRightOffset({ preferRect: true });
-        }
-      });
-
-      if (typeof ResizeObserver === 'function') {
-        const ro = new ResizeObserver(() => {
-          if (!drawer.classList.contains('collapsed') && !drawer.classList.contains('resizing')) {
-            const w = Math.round(drawer.getBoundingClientRect().width);
-            const target = getDrawerTargetWidth(drawer);
-            if (Math.abs(w - target) <= 2) {
-              syncPopoverRightOffset({ preferRect: true });
-            }
-          }
-        });
-        ro.observe(drawer);
-      }
 
       let resizer = drawer.querySelector('.t3-right-drawer-resizer');
       if (!resizer) {
@@ -699,7 +630,6 @@
         startX = e.clientX;
         startW = drawer.getBoundingClientRect().width;
         drawer.classList.add('resizing');
-        document.body.classList.add('t3-drawer-resizing');
         document.body.style.cursor = 'col-resize';
         resizer.setPointerCapture(e.pointerId);
         e.preventDefault();
@@ -708,14 +638,12 @@
         if (!dragging) return;
         const nextW = Math.min(440, Math.max(240, Math.round(startW + (startX - e.clientX))));
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
-        drawer.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
-        syncPopoverRightOffset();
+        document.documentElement.style.setProperty('--t3-popover-right', `${nextW + 14}px`);
       });
       const stopDrag = () => {
         if (!dragging) return;
         dragging = false;
         drawer.classList.remove('resizing');
-        document.body.classList.remove('t3-drawer-resizing');
         document.body.style.cursor = '';
         const w = Math.round(drawer.getBoundingClientRect().width);
         try {
@@ -723,7 +651,7 @@
         } catch (_) {
           // ignore
         }
-        syncPopoverRightOffset({ preferRect: true });
+        syncPopoverRightOffset();
         global.dispatchEvent(new Event('resize'));
       };
       resizer.addEventListener('pointerup', stopDrag);
@@ -1100,13 +1028,340 @@
     });
   }
 
-  function boot() {
+
+  /* ========================================================================
+     Apps Registry & Auto-Rendered Sidebar / Portal Shell (shared/apps.json)
+     ======================================================================== */
+  const NAV_ICON_SVGS = {
+    grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/></svg>',
+    'file-text': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M8 13h8"/><path d="M8 17h5"/></svg>',
+    columns: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>',
+    image: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>',
+    box: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/></svg>'
+  };
+
+  const FALLBACK_REGISTRY = {
+    suite: {
+      name: 'Web Tools',
+      version: SUITE_VERSION,
+      copyright: COPYRIGHT,
+      tagline: 'ユーティリティと研究・解析ツールをまとめて管理',
+      portalIcon: 'shared/icons/favicon-portal.svg'
+    },
+    categories: [
+      { id: 'utility', label: 'ユーティリティ' },
+      { id: 'research', label: '研究・解析' }
+    ],
+    apps: [
+      {
+        id: 'n-in-1-pdf',
+        name: 'N-in-1 PDF',
+        shortName: 'N-in-1 PDF',
+        category: 'utility',
+        href: 'n-in-1-pdf/index.html',
+        icon: 'shared/icons/favicon-pdf.svg',
+        navIcon: 'file-text',
+        shortcut: '1',
+        version: SUITE_VERSION,
+        description: '複数ページの PDF を 2-up / 4-up / 6-up / 8-up などの任意の格子に割付・集約し、区切り線や余白を調整して出力します。',
+        tags: ['PDF', '割付印刷'],
+        keywords: 'pdf n-in-1 割付 集約 印刷 2up 4up 6up 8up ユーティリティ',
+        badgeVariant: 'neutral'
+      },
+      {
+        id: 'a3-pdf',
+        name: 'A3拡大・見開きPDF',
+        shortName: 'A3拡大・見開きPDF',
+        category: 'utility',
+        href: 'n-in-1-pdf/a3-index.html',
+        icon: 'shared/icons/favicon-a3.svg',
+        navIcon: 'columns',
+        shortcut: '2',
+        version: SUITE_VERSION,
+        description: 'A3 横向きシートへの拡大・見開き配置に特化した割付ツール。ページ単位の回転や余白調整をリアルタイムプレビューで完結できます。',
+        tags: ['PDF', 'A3拡大'],
+        keywords: 'pdf a3 拡大 見開き 印刷 割付 ポスター ユーティリティ',
+        badgeVariant: 'neutral'
+      },
+      {
+        id: 'tiff-annotator',
+        name: 'TIFF / 画像アノテーター',
+        shortName: 'TIFF アノテーター',
+        category: 'research',
+        href: 'tiff-annotator/index.html',
+        icon: 'shared/icons/favicon-tiff.svg',
+        navIcon: 'image',
+        shortcut: '3',
+        version: SUITE_VERSION,
+        description: '顕微鏡画像（TIFF / PNG / JPEG）上の粒子・特徴点を色分けマーキング。クラス色の変更、Undo/Redo、統計集計、CSV・JPEG 出力に対応。',
+        tags: ['TIFF', 'CSV集計', '画像解析'],
+        keywords: 'tiff png jpeg 画像 アノテーション 粒子 カウント マーキング csv 研究 解析',
+        badgeVariant: 'accent'
+      }
+    ]
+  };
+
+  let _registryCache = null;
+  let _registryPromise = null;
+
+  function escapeHtml(str) {
+    return String(str == null ? '' : str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function joinBase(basePath, relPath) {
+    const cleanBase = (basePath || './').replace(/\/+$/, '') + '/';
+    const cleanRel = String(relPath || '').replace(/^\/+/, '');
+    return cleanBase + cleanRel;
+  }
+
+  async function loadAppsRegistry(basePath) {
+    if (_registryCache) return _registryCache;
+    if (!_registryPromise) {
+      const url = joinBase(basePath || './', 'shared/apps.json');
+      _registryPromise = fetch(url, { cache: 'default' })
+        .then((res) => (res.ok ? res.json() : FALLBACK_REGISTRY))
+        .catch(() => FALLBACK_REGISTRY)
+        .then((data) => {
+          _registryCache = (data && Array.isArray(data.apps)) ? data : FALLBACK_REGISTRY;
+          return _registryCache;
+        });
+    }
+    return _registryPromise;
+  }
+
+  function renderSidebarMarkup(sidebarEl, registry) {
+    const basePath = sidebarEl.getAttribute('data-base-path') || './';
+    const activeApp = sidebarEl.getAttribute('data-active-app') || '';
+    const showSearch = sidebarEl.getAttribute('data-show-search') === 'true';
+    const suite = registry.suite || FALLBACK_REGISTRY.suite;
+    const categories = registry.categories || [];
+    const apps = registry.apps || [];
+    const portalHref = joinBase(basePath, 'index.html');
+    const portalIcon = joinBase(basePath, suite.portalIcon || 'shared/icons/favicon-portal.svg');
+    const isPortal = activeApp === 'portal';
+
+    const searchHtml = showSearch
+      ? '<div class="t3-search-wrap">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>' +
+          '<input type="text" id="portalSearch" class="t3-search-input" placeholder="ツールを検索..." aria-label="ツールを検索">' +
+          '<span class="t3-kbd">/</span>' +
+        '</div>'
+      : '';
+
+    const homeGroupHtml =
+      (isPortal ? '' : '<div class="t3-nav-group-label">ポータル</div>') +
+      '<nav class="t3-nav-list" aria-label="ホーム">' +
+        '<a href="' + escapeHtml(portalHref) + '" class="t3-nav-item' + (isPortal ? ' active' : '') + '"' + (isPortal ? ' aria-current="page"' : '') + '>' +
+          NAV_ICON_SVGS.grid +
+          '<span class="t3-nav-label">すべてのツール</span>' +
+        '</a>' +
+      '</nav>';
+
+    const groupsHtml = categories.map((cat) => {
+      const catApps = apps.filter((a) => a.category === cat.id);
+      if (!catApps.length) return '';
+      const itemsHtml = catApps.map((app) => {
+        const isActive = app.id === activeApp;
+        const href = joinBase(basePath, app.href);
+        const iconSvg = NAV_ICON_SVGS[app.navIcon] || NAV_ICON_SVGS.box;
+        const kbdHtml = (showSearch && app.shortcut) ? '<span class="t3-kbd">' + escapeHtml(app.shortcut) + '</span>' : '';
+        return (
+          '<a href="' + escapeHtml(href) + '" class="t3-nav-item' + (isActive ? ' active' : '') + '"' + (isActive ? ' aria-current="page"' : '') + '>' +
+            iconSvg +
+            '<span class="t3-nav-label">' + escapeHtml(app.shortName || app.name) + '</span>' +
+            kbdHtml +
+          '</a>'
+        );
+      }).join('');
+      return (
+        '<div class="t3-nav-group-label">' + escapeHtml(cat.label) + '</div>' +
+        '<nav class="t3-nav-list" aria-label="' + escapeHtml(cat.label) + '">' + itemsHtml + '</nav>'
+      );
+    }).join('');
+
+    sidebarEl.innerHTML =
+      '<div class="t3-sidebar-header">' +
+        '<a href="' + escapeHtml(portalHref) + '" class="t3-brand" title="Web Tools ポータル">' +
+          '<img src="' + escapeHtml(portalIcon) + '" alt="" class="t3-brand-icon">' +
+          '<span>' + escapeHtml(suite.name || 'Web Tools') + '</span>' +
+        '</a>' +
+        '<button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを閉じる" title="サイドバーを閉じる">' +
+          '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>' +
+        '</button>' +
+      '</div>' +
+      '<div class="t3-sidebar-body">' +
+        searchHtml +
+        homeGroupHtml +
+        groupsHtml +
+      '</div>' +
+      '<div class="t3-sidebar-icon-footer">' +
+        '<div class="t3-sidebar-icon-group">' +
+          '<button type="button" class="t3-icon-btn" data-t3-open-settings aria-label="設定" title="設定">' +
+            '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/></svg>' +
+          '</button>' +
+          '<button type="button" class="t3-icon-btn" data-t3-theme-cycle aria-label="テーマ切替" title="テーマ切替"></button>' +
+        '</div>' +
+        '<button type="button" class="t3-version-pill" data-t3-open-settings title="バージョン・設定">v' + escapeHtml(suite.version || SUITE_VERSION) + '</button>' +
+      '</div>';
+  }
+
+  function renderPortalFromRegistry(portalEl, registry) {
+    const basePath = portalEl.getAttribute('data-base-path') || './';
+    const suite = registry.suite || FALLBACK_REGISTRY.suite;
+    const categories = registry.categories || [];
+    const apps = registry.apps || [];
+
+    const filterBtnsHtml =
+      '<button type="button" class="t3-seg-btn active" data-cat="all" role="tab" aria-selected="true">すべて (' + apps.length + ')</button>' +
+      categories.map((cat) => {
+        const count = apps.filter((a) => a.category === cat.id).length;
+        return '<button type="button" class="t3-seg-btn" data-cat="' + escapeHtml(cat.id) + '" role="tab" aria-selected="false">' + escapeHtml(cat.label) + ' (' + count + ')</button>';
+      }).join('');
+
+    const sectionsHtml = categories.map((cat) => {
+      const catApps = apps.filter((a) => a.category === cat.id);
+      if (!catApps.length) return '';
+      const cardsHtml = catApps.map((app) => {
+        const badgeCls = app.badgeVariant === 'accent' ? 't3-badge t3-badge-accent' : 't3-badge';
+        const tagsHtml = (app.tags || []).map((t) => '<span class="tool-tag">' + escapeHtml(t) + '</span>').join('');
+        const kbdHtml = app.shortcut ? '<span class="t3-kbd">' + escapeHtml(app.shortcut) + '</span>' : '';
+        return (
+          '<a href="' + escapeHtml(joinBase(basePath, app.href)) + '" class="tool-card" data-category="' + escapeHtml(app.category) + '" data-keywords="' + escapeHtml(app.keywords || '') + '">' +
+            '<div class="tool-card-top">' +
+              '<img src="' + escapeHtml(joinBase(basePath, app.icon)) + '" alt="" class="t3-app-icon-img">' +
+              '<div class="tool-card-meta">' +
+                '<span class="' + badgeCls + '">v' + escapeHtml(app.version || suite.version || SUITE_VERSION) + '</span>' +
+                kbdHtml +
+              '</div>' +
+            '</div>' +
+            '<h2 class="tool-card-title">' + escapeHtml(app.name) + '</h2>' +
+            '<p class="tool-card-desc">' + escapeHtml(app.description || '') + '</p>' +
+            '<div class="tool-card-foot">' +
+              '<div class="tool-card-tags">' + tagsHtml + '</div>' +
+              '<span>開く →</span>' +
+            '</div>' +
+          '</a>'
+        );
+      }).join('');
+      return (
+        '<section class="portal-section" data-section-cat="' + escapeHtml(cat.id) + '">' +
+          '<div class="portal-section-head">' +
+            '<div class="portal-section-title">' + escapeHtml(cat.label) + '</div>' +
+          '</div>' +
+          '<div class="tool-grid">' + cardsHtml + '</div>' +
+        '</section>'
+      );
+    }).join('');
+
+    portalEl.innerHTML =
+      '<div class="portal-hero">' +
+        '<div>' +
+          '<h1>' + escapeHtml(suite.name || 'Web Tools') + '</h1>' +
+          '<p>' + escapeHtml(suite.tagline || '') + '</p>' +
+        '</div>' +
+        '<div class="t3-segmented" id="categoryFilter" role="tablist" aria-label="カテゴリフィルタ">' +
+          filterBtnsHtml +
+        '</div>' +
+      '</div>' +
+      sectionsHtml +
+      '<div id="portalEmpty" class="portal-empty hidden">条件に一致するツールが見つかりませんでした。</div>' +
+      '<footer class="portal-footer">' +
+        '<span class="t3-copyright">' + escapeHtml(suite.copyright || COPYRIGHT) + '</span>' +
+        '<span class="t3-copyright">Suite v' + escapeHtml(suite.version || SUITE_VERSION) + '</span>' +
+      '</footer>';
+
+    // Wire portal search, category filter & keyboard shortcuts dynamically
+    const searchInput = document.getElementById('portalSearch');
+    const filterBar = document.getElementById('categoryFilter');
+    const cards = Array.from(portalEl.querySelectorAll('.tool-card'));
+    const sections = Array.from(portalEl.querySelectorAll('.portal-section'));
+    const emptyEl = document.getElementById('portalEmpty');
+    let activeCat = 'all';
+
+    function applyFilter() {
+      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      let visibleTotal = 0;
+      cards.forEach((card) => {
+        const catOk = activeCat === 'all' || card.dataset.category === activeCat;
+        const hay = (card.textContent + ' ' + (card.dataset.keywords || '')).toLowerCase();
+        const show = catOk && (!q || hay.includes(q));
+        card.classList.toggle('hidden', !show);
+        if (show) visibleTotal++;
+      });
+      sections.forEach((sec) => {
+        const anyVisible = sec.querySelectorAll('.tool-card:not(.hidden)').length > 0;
+        sec.classList.toggle('hidden', !anyVisible);
+      });
+      if (emptyEl) emptyEl.classList.toggle('hidden', visibleTotal > 0);
+    }
+
+    if (searchInput) searchInput.addEventListener('input', applyFilter);
+    if (filterBar) {
+      filterBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-cat]');
+        if (!btn) return;
+        activeCat = btn.dataset.cat;
+        filterBar.querySelectorAll('[data-cat]').forEach((b) => {
+          const isAct = b === btn;
+          b.classList.toggle('active', isAct);
+          b.setAttribute('aria-selected', String(isAct));
+        });
+        applyFilter();
+      });
+    }
+
+    const shortcutMap = {};
+    apps.forEach((a) => {
+      if (a.shortcut) shortcutMap[String(a.shortcut)] = joinBase(basePath, a.href);
+    });
+
+    document.addEventListener('keydown', (e) => {
+      const tag = (e.target.tagName || '').toLowerCase();
+      const editing = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
+      if (e.key === '/' && !editing && searchInput) {
+        e.preventDefault();
+        searchInput.focus();
+        searchInput.select();
+      } else if (e.key === 'Escape' && searchInput && document.activeElement === searchInput) {
+        searchInput.value = '';
+        searchInput.blur();
+        applyFilter();
+      } else if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        if (shortcutMap[e.key]) {
+          location.href = shortcutMap[e.key];
+        } else if (e.key === 't' || e.key === 'T') {
+          cycleTheme();
+        }
+      }
+    });
+  }
+
+  async function initRegistryShell() {
+    const sidebarEl = document.querySelector('[data-t3-sidebar]');
+    const portalEl = document.querySelector('[data-t3-portal]');
+    if (!sidebarEl && !portalEl) return;
+    const basePath = (sidebarEl && sidebarEl.getAttribute('data-base-path'))
+      || (portalEl && portalEl.getAttribute('data-base-path'))
+      || './';
+    const registry = await loadAppsRegistry(basePath);
+    if (sidebarEl) renderSidebarMarkup(sidebarEl, registry);
+    if (portalEl) renderPortalFromRegistry(portalEl, registry);
+  }
+
+  async function boot() {
     initTheme();
     initSteppers();
-    initSidebarToggleAndResize();
     initPopoversAndDrawers();
     initHelpTooltips();
+    await initRegistryShell();
+    initSidebarToggleAndResize();
     initSettingsTriggers();
+    const mode = getSavedThemeMode();
+    updateThemeButtons(resolveTheme(mode), mode);
   }
 
   if (document.readyState === 'loading') {
@@ -1132,6 +1387,8 @@
     syncPopoverRightOffset,
     showHelpTooltip,
     hideHelpTooltip,
+    loadAppsRegistry,
+    getAppsRegistry: () => _registryCache,
     Cache,
     createLRUMap,
     formatBytes

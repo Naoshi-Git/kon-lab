@@ -1,0 +1,66 @@
+{
+  "suite": {
+    "name": "Web Tools",
+    "version": "2.3.0",
+    "copyright": "© 2026 Naoshi",
+    "tagline": "ユーティリティと研究・解析ツールをまとめて管理",
+    "portalIcon": "shared/icons/favicon-portal.svg"
+  },
+  "categories": [
+    {
+      "id": "utility",
+      "label": "ユーティリティ"
+    },
+    {
+      "id": "research",
+      "label": "研究・解析"
+    }
+  ],
+  "apps": [
+    {
+      "id": "n-in-1-pdf",
+      "name": "N-in-1 PDF",
+      "shortName": "N-in-1 PDF",
+      "category": "utility",
+      "href": "n-in-1-pdf/index.html",
+      "icon": "shared/icons/favicon-pdf.svg",
+      "navIcon": "file-text",
+      "shortcut": "1",
+      "version": "2.3.0",
+      "description": "複数ページの PDF を 2-up / 4-up / 6-up / 8-up などの任意の格子に割付・集約し、区切り線や余白を調整して出力します。",
+      "tags": ["PDF", "割付印刷"],
+      "keywords": "pdf n-in-1 割付 集約 印刷 2up 4up 6up 8up ユーティリティ",
+      "badgeVariant": "neutral"
+    },
+    {
+      "id": "a3-pdf",
+      "name": "A3拡大・見開きPDF",
+      "shortName": "A3拡大・見開きPDF",
+      "category": "utility",
+      "href": "n-in-1-pdf/a3-index.html",
+      "icon": "shared/icons/favicon-a3.svg",
+      "navIcon": "columns",
+      "shortcut": "2",
+      "version": "2.3.0",
+      "description": "A3 横向きシートへの拡大・見開き配置に特化した割付ツール。ページ単位の回転や余白調整をリアルタイムプレビューで完結できます。",
+      "tags": ["PDF", "A3拡大"],
+      "keywords": "pdf a3 拡大 見開き 印刷 割付 ポスター ユーティリティ",
+      "badgeVariant": "neutral"
+    },
+    {
+      "id": "tiff-annotator",
+      "name": "TIFF / 画像アノテーター",
+      "shortName": "TIFF アノテーター",
+      "category": "research",
+      "href": "tiff-annotator/index.html",
+      "icon": "shared/icons/favicon-tiff.svg",
+      "navIcon": "image",
+      "shortcut": "3",
+      "version": "2.3.0",
+      "description": "顕微鏡画像（TIFF / PNG / JPEG）上の粒子・特徴点を色分けマーキング。クラス色の変更、Undo/Redo、統計集計、CSV・JPEG 出力に対応。",
+      "tags": ["TIFF", "CSV集計", "画像解析"],
+      "keywords": "tiff png jpeg 画像 アノテーション 粒子 カウント マーキング csv 研究 解析",
+      "badgeVariant": "accent"
+    }
+  ]
+}
