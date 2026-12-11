@@ -1,15 +1,16 @@
 /**
- * N-in-1 PDF Explorer & Sheet Grouping Data Model
+ * N-in-1 PDF Explorer & Sheet Grouping Data Model (v2.4.0)
  * Pure, framework-free state helpers shared by the browser UI and Node unit tests.
  *
  * Design invariant:
  * - Each loaded PDF owns a flat ordered `items` array (`page` or `blank`).
+ * - Every `page` item tracks its origin (`sourceDocId`, `sourceDocName`) so pages
+ *   can be moved or duplicated across PDFs while retaining their source identity.
  * - Hidden (`isHidden: true`) items stay in `items` at their original position.
  * - Sheets are derived views partitioning `items` contiguously into slices `[startIdx..endIdx]`:
  *   each sheet collects up to `slotsPerSheet` visible items, while any hidden/range-excluded
  *   items encountered within that span remain anchored inside that sheet.
  * - Reordering a sheet moves its entire `[startIdx..endIdx]` slice (including anchored hidden items).
- * - Cross-PDF imposition is disallowed: every PDF produces its own independent sheets.
  */
 (function (root, factory) {
   const api = factory();
@@ -31,6 +32,7 @@
 
   function createDocument({ id, name, size = 0, numPages = 0, pdfDoc = null, buffer = null }) {
     const docId = id || nextUid('doc');
+    const docName = String(name || 'document.pdf');
     const items = [];
     for (let i = 0; i < numPages; i++) {
       items.push({
@@ -38,13 +40,15 @@
         type: 'page',
         pageIndex: i,
         originalOrder: i,
+        sourceDocId: docId,
+        sourceDocName: docName,
         isHidden: false,
         isDuplicate: false
       });
     }
     return {
       id: docId,
-      name: String(name || 'document.pdf'),
+      name: docName,
       size,
       numPages,
       pdfDoc,
@@ -100,26 +104,39 @@
     return `P.${min}–${max} (${pageNums.length}頁)`;
   }
 
+  function isForeignItem(doc, item) {
+    return Boolean(item && item.type === 'page' && item.sourceDocId && item.sourceDocId !== doc.id);
+  }
+
+  function getPageIdentityKey(doc, item) {
+    return `${item.sourceDocId || doc.id}:${item.pageIndex}`;
+  }
+
   /**
    * Partition `doc.items` into sheets of `slotsPerSheet` visible slots.
    * Hidden / range-excluded items stay anchored inside the sheet where they appear.
+   * Pages moved from another PDF (`sourceDocId !== doc.id`) are not range-excluded by the host's page range,
+   * and duplicate numbering is tracked per `(sourceDocId, pageIndex)` pair.
    */
   function computeDocSheets(doc, slotsPerSheet, pageRangeStr = '') {
     const slots = Math.max(1, parseInt(slotsPerSheet, 10) || 1);
     const allowedSet = parsePageRange(pageRangeStr, doc.numPages);
 
-    // Pre-compute visible occurrence counts per pageIndex for duplicate numbering
+    // Pre-compute visible occurrence counts per (sourceDocId, pageIndex) for duplicate numbering
     const visibleSeenCounts = new Map();
     const copyNumberByUid = new Map();
-    const totalVisibleByPageIndex = new Map();
+    const totalVisibleByKey = new Map();
 
     for (let i = 0; i < doc.items.length; i++) {
       const item = doc.items[i];
-      if (item.type === 'page' && !item.isHidden && (!allowedSet || allowedSet.has(item.pageIndex))) {
-        const next = (visibleSeenCounts.get(item.pageIndex) || 0) + 1;
-        visibleSeenCounts.set(item.pageIndex, next);
+      if (item.type !== 'page' || item.isHidden) continue;
+      const foreign = isForeignItem(doc, item);
+      if (!allowedSet || foreign || allowedSet.has(item.pageIndex)) {
+        const key = getPageIdentityKey(doc, item);
+        const next = (visibleSeenCounts.get(key) || 0) + 1;
+        visibleSeenCounts.set(key, next);
         copyNumberByUid.set(item.uid, next);
-        totalVisibleByPageIndex.set(item.pageIndex, next);
+        totalVisibleByKey.set(key, next);
       }
     }
 
@@ -132,7 +149,8 @@
 
     for (let idx = 0; idx < doc.items.length; idx++) {
       const item = doc.items[idx];
-      const isRangeExcluded = item.type === 'page' && allowedSet !== null && !allowedSet.has(item.pageIndex);
+      const foreign = isForeignItem(doc, item);
+      const isRangeExcluded = item.type === 'page' && !foreign && allowedSet !== null && !allowedSet.has(item.pageIndex);
       const isHidden = Boolean(item.isHidden);
       const isVisible = !isHidden && !isRangeExcluded;
 
@@ -167,14 +185,16 @@
         };
       }
 
+      const key = item.type === 'page' ? getPageIdentityKey(doc, item) : '';
       const copyNumber = copyNumberByUid.get(item.uid) || 1;
-      const totalCopies = item.type === 'page' ? (totalVisibleByPageIndex.get(item.pageIndex) || 0) : 0;
+      const totalCopies = item.type === 'page' ? (totalVisibleByKey.get(key) || 0) : 0;
       const entry = {
         item,
         itemIndex: idx,
         isVisible,
         isHidden,
         isRangeExcluded,
+        isForeign: foreign,
         copyNumber,
         hasMultipleCopies: totalCopies > 1
       };
@@ -257,6 +277,57 @@
     return true;
   }
 
+  /**
+   * Move a single item across documents (or within the same document if fromDocId === toDocId),
+   * placing it before or after `toUid` in `toDoc`.
+   */
+  function moveItemAcrossDocs(documents, fromDocId, fromUid, toDocId, toUid, position = 'before') {
+    if (!Array.isArray(documents)) return false;
+    const fromDoc = documents.find((d) => d.id === fromDocId);
+    const toDoc = documents.find((d) => d.id === toDocId);
+    if (!fromDoc || !toDoc) return false;
+    if (fromDoc.id === toDoc.id) {
+      return moveItemInDoc(fromDoc, fromUid, toUid, position);
+    }
+
+    const fromIdx = fromDoc.items.findIndex((it) => it.uid === fromUid);
+    const toIdx = toDoc.items.findIndex((it) => it.uid === toUid);
+    if (fromIdx === -1 || toIdx === -1) return false;
+
+    const [moved] = fromDoc.items.splice(fromIdx, 1);
+    if (moved.type === 'page') {
+      if (!moved.sourceDocId) moved.sourceDocId = fromDoc.id;
+      if (!moved.sourceDocName) moved.sourceDocName = fromDoc.name;
+    }
+
+    let insertAt = position === 'after' ? toIdx + 1 : toIdx;
+    insertAt = Math.max(0, Math.min(toDoc.items.length, insertAt));
+    toDoc.items.splice(insertAt, 0, moved);
+    return true;
+  }
+
+  /**
+   * Move a single item from `fromDoc` to the end of `toDoc`.
+   */
+  function appendItemToDoc(documents, fromDocId, fromUid, toDocId) {
+    if (!Array.isArray(documents)) return false;
+    if (fromDocId === toDocId) return false;
+    const fromDoc = documents.find((d) => d.id === fromDocId);
+    const toDoc = documents.find((d) => d.id === toDocId);
+    if (!fromDoc || !toDoc) return false;
+
+    const fromIdx = fromDoc.items.findIndex((it) => it.uid === fromUid);
+    if (fromIdx === -1) return false;
+
+    const [moved] = fromDoc.items.splice(fromIdx, 1);
+    if (moved.type === 'page') {
+      if (!moved.sourceDocId) moved.sourceDocId = fromDoc.id;
+      if (!moved.sourceDocName) moved.sourceDocName = fromDoc.name;
+    }
+    toDoc.items.push(moved);
+    return true;
+  }
+
   function moveItemByOffset(doc, uid, delta) {
     if (!doc || !Array.isArray(doc.items)) return false;
     const idx = doc.items.findIndex((it) => it.uid === uid);
@@ -321,6 +392,8 @@
       type: 'page',
       pageIndex: src.pageIndex,
       originalOrder: src.originalOrder,
+      sourceDocId: src.sourceDocId || doc.id,
+      sourceDocName: src.sourceDocName || doc.name,
       isHidden: false,
       isDuplicate: true
     };
@@ -351,6 +424,8 @@
     reorderDocuments,
     reorderSheetInDoc,
     moveItemInDoc,
+    moveItemAcrossDocs,
+    appendItemToDoc,
     moveItemByOffset,
     toggleHideItem,
     restoreAllHiddenInDoc,

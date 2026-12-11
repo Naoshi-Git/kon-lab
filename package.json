@@ -1,6 +1,6 @@
 {
   "name": "@naoshi/web-tools",
-  "version": "2.3.1",
+  "version": "2.4.0",
   "private": false,
   "description": "Browser-based utility and research web tools suite built on the unified T3 design system.",
   "author": "Naoshi",
@@ -10,7 +10,7 @@
       "id": "n-in-1-pdf",
       "name": "N-in-1 PDF",
       "category": "utility",
-      "version": "2.2.0",
+      "version": "2.4.0",
       "path": "n-in-1-pdf/index.html"
     },
     {

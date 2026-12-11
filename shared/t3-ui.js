@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.3.1';
+  const SUITE_VERSION = '2.4.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
