@@ -1,6 +1,6 @@
 {
   "name": "@naoshi/web-tools",
-  "version": "2.3.0",
+  "version": "2.3.1",
   "private": false,
   "description": "Browser-based utility and research web tools suite built on the unified T3 design system.",
   "author": "Naoshi",
