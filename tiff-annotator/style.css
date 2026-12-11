@@ -1,5 +1,5 @@
 /* ==========================================================================
-   TIFF Annotator v2.1.0 — Component Styles (Built on Kon-Lab Unified T3 UI v2)
+   TIFF Annotator v2.2.0 — Component Styles (Built on Web Tools Unified T3 UI v2.2.0)
    ========================================================================== */
 
 :root {
@@ -7,12 +7,6 @@
   --t3-header-h: var(--t3-topbar-h, 52px);
   --t3-bg-sidebar: var(--t3-sidebar-bg);
   --t3-right-drawer-w: 312px;
-}
-
-/* Brand image in sidebar */
-.ta-brand-img {
-  border-radius: 5px;
-  flex-shrink: 0;
 }
 
 .ta-nav-section {
@@ -704,6 +698,9 @@
 
 /* Add New Class Card */
 .ta-add-class-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
   padding: 9px 12px 6px;
   font-size: 11.5px;
   font-weight: 600;

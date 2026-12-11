@@ -1,5 +1,5 @@
 /**
- * TIFF Annotator v2.1.0 — Web Tools (Kon-Lab)
+ * TIFF Annotator v2.2.0 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
@@ -258,6 +258,9 @@
       btn.classList.remove('active');
       btn.setAttribute('aria-expanded', 'false');
     }
+    if (window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
+      window.KonLabT3.hideHelpTooltip();
+    }
   }
 
   // =========================================================================
@@ -374,7 +377,7 @@
     if (serializedFiles.length === 0) return;
 
     const payload = {
-      version: '2.1.0',
+      version: '2.2.0',
       savedAt: Date.now(),
       activeFileId: serializedFiles.some((f) => f.id === state.activeFileId)
         ? state.activeFileId
@@ -571,6 +574,213 @@
     return dataUrl;
   }
 
+  function selectPrimaryTiffIfd(ifds) {
+    if (!ifds || ifds.length === 0) return null;
+    if (ifds.length === 1) return ifds[0];
+    let best = null;
+    let bestArea = -1;
+    for (const ifd of ifds) {
+      const subfileType = ifd.t254 ? ifd.t254[0] : 0;
+      const isReduced = (subfileType & 1) !== 0;
+      const w = ifd.t256 ? ifd.t256[0] : 0;
+      const h = ifd.t257 ? ifd.t257[0] : 0;
+      const area = w * h;
+      if (!isReduced && area > bestArea) {
+        best = ifd;
+        bestArea = area;
+      }
+    }
+    return best || ifds[0];
+  }
+
+  function decodeHighBitDepthGrayscaleToRGBA8(tiff) {
+    const bpsArr = tiff.t258;
+    const bps = Array.isArray(bpsArr) ? bpsArr[0] : (bpsArr || 8);
+    const spp = tiff.t277 ? tiff.t277[0] : 1;
+    const photometric = tiff.t262 ? tiff.t262[0] : 1;
+    const sampleFormat = tiff.t339 ? tiff.t339[0] : 1; // 1=uint, 2=int, 3=float
+
+    // Handle single-channel grayscale (WhiteIsZero=0, BlackIsZero=1) with 16-bit or 32-bit samples
+    if (spp !== 1 || (photometric !== 0 && photometric !== 1)) return null;
+    if (bps !== 16 && bps !== 32) return null;
+
+    const width = tiff.width;
+    const height = tiff.height;
+    const pixelCount = width * height;
+    const bytesPerSample = bps / 8;
+    const data = tiff.data;
+    if (!data || data.byteLength < pixelCount * bytesPerSample) return null;
+
+    const isLE = tiff.isLE !== false;
+    const invert = photometric === 0;
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const rgba = new Uint8ClampedArray(pixelCount * 4);
+
+    if (bps === 16 && (sampleFormat === 1 || sampleFormat === 2)) {
+      const isSigned = sampleFormat === 2;
+      const hist = new Uint32Array(65536);
+
+      if (isSigned) {
+        for (let i = 0; i < pixelCount; i++) {
+          hist[(dv.getInt16(i * 2, isLE) + 32768) & 0xffff]++;
+        }
+      } else {
+        for (let i = 0; i < pixelCount; i++) {
+          hist[dv.getUint16(i * 2, isLE)]++;
+        }
+      }
+
+      // Robust 0.5% - 99.5% percentile auto-contrast (fallback to min/max)
+      const lowTarget = Math.floor(pixelCount * 0.005);
+      const highTarget = Math.ceil(pixelCount * 0.995);
+      let acc = 0;
+      let low = 0;
+      let high = 65535;
+      let minIdx = -1;
+      let maxIdx = 0;
+      let foundLow = false;
+      let foundHigh = false;
+
+      for (let v = 0; v < 65536; v++) {
+        const c = hist[v];
+        if (c === 0) continue;
+        if (minIdx === -1) minIdx = v;
+        maxIdx = v;
+        acc += c;
+        if (!foundLow && acc > lowTarget) {
+          low = v;
+          foundLow = true;
+        }
+        if (!foundHigh && acc >= highTarget) {
+          high = v;
+          foundHigh = true;
+        }
+      }
+
+      if (high <= low) {
+        low = minIdx >= 0 ? minIdx : 0;
+        high = maxIdx;
+      }
+
+      const lut = new Uint8Array(65536);
+      const range = high - low;
+      if (range <= 0) {
+        lut.fill(invert ? 255 : 0);
+      } else {
+        const scale = 255 / range;
+        for (let v = 0; v < 65536; v++) {
+          let mapped;
+          if (v <= low) mapped = 0;
+          else if (v >= high) mapped = 255;
+          else mapped = Math.round((v - low) * scale);
+          lut[v] = invert ? (255 - mapped) : mapped;
+        }
+      }
+
+      if (isSigned) {
+        for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
+          const g = lut[(dv.getInt16(i * 2, isLE) + 32768) & 0xffff];
+          rgba[p] = g;
+          rgba[p + 1] = g;
+          rgba[p + 2] = g;
+          rgba[p + 3] = 255;
+        }
+      } else {
+        for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
+          const g = lut[dv.getUint16(i * 2, isLE)];
+          rgba[p] = g;
+          rgba[p + 1] = g;
+          rgba[p + 2] = g;
+          rgba[p + 3] = 255;
+        }
+      }
+
+      return rgba;
+    }
+
+    if (bps === 32 && (sampleFormat === 1 || sampleFormat === 2 || sampleFormat === 3)) {
+      const readSample = sampleFormat === 3
+        ? (byteOffset) => dv.getFloat32(byteOffset, isLE)
+        : sampleFormat === 2
+          ? (byteOffset) => dv.getInt32(byteOffset, isLE)
+          : (byteOffset) => dv.getUint32(byteOffset, isLE);
+
+      let minVal = Infinity;
+      let maxVal = -Infinity;
+      let validCount = 0;
+
+      for (let i = 0; i < pixelCount; i++) {
+        const v = readSample(i * 4);
+        if (!Number.isFinite(v)) continue;
+        if (v < minVal) minVal = v;
+        if (v > maxVal) maxVal = v;
+        validCount++;
+      }
+
+      if (validCount === 0 || maxVal <= minVal) {
+        const flat = invert ? 255 : 0;
+        for (let p = 0; p < rgba.length; p += 4) {
+          rgba[p] = flat;
+          rgba[p + 1] = flat;
+          rgba[p + 2] = flat;
+          rgba[p + 3] = 255;
+        }
+        return rgba;
+      }
+
+      const BINS = 4096;
+      const hist = new Uint32Array(BINS);
+      const span = maxVal - minVal;
+      const binScale = (BINS - 1) / span;
+      for (let i = 0; i < pixelCount; i++) {
+        const v = readSample(i * 4);
+        if (!Number.isFinite(v)) continue;
+        const bin = clamp(Math.floor((v - minVal) * binScale), 0, BINS - 1);
+        hist[bin]++;
+      }
+
+      const lowTarget = Math.floor(validCount * 0.005);
+      const highTarget = Math.ceil(validCount * 0.995);
+      let acc = 0;
+      let lowBin = 0;
+      let highBin = BINS - 1;
+      let foundLow = false;
+      for (let b = 0; b < BINS; b++) {
+        acc += hist[b];
+        if (!foundLow && acc > lowTarget) {
+          lowBin = b;
+          foundLow = true;
+        }
+        if (acc >= highTarget) {
+          highBin = b;
+          break;
+        }
+      }
+
+      let low = minVal + (lowBin / (BINS - 1)) * span;
+      let high = minVal + (highBin / (BINS - 1)) * span;
+      if (high <= low) {
+        low = minVal;
+        high = maxVal;
+      }
+      const scale = 255 / (high - low);
+
+      for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
+        const v = readSample(i * 4);
+        let mapped = Number.isFinite(v) ? Math.round(clamp((v - low) * scale, 0, 255)) : 0;
+        if (invert) mapped = 255 - mapped;
+        rgba[p] = mapped;
+        rgba[p + 1] = mapped;
+        rgba[p + 2] = mapped;
+        rgba[p + 3] = 255;
+      }
+
+      return rgba;
+    }
+
+    return null;
+  }
+
   function decodeTiffToCanvas(buffer) {
     if (typeof UTIF === 'undefined') {
       throw new Error('UTIF ライブラリが読み込まれていません。');
@@ -579,9 +789,9 @@
     if (!ifds || ifds.length === 0) {
       throw new Error('TIFF 画像データが見つかりません。');
     }
-    UTIF.decodeImage(buffer, ifds[0]);
-    const tiff = ifds[0];
-    const rgba = UTIF.toRGBA8(tiff);
+    const tiff = selectPrimaryTiffIfd(ifds);
+    UTIF.decodeImage(buffer, tiff);
+    const rgba = decodeHighBitDepthGrayscaleToRGBA8(tiff) || UTIF.toRGBA8(tiff);
     const offscreen = document.createElement('canvas');
     offscreen.width = tiff.width;
     offscreen.height = tiff.height;
@@ -643,7 +853,7 @@
         const decoded = await decodeBlob(file.blob, file.originalName);
         file.width = decoded.width;
         file.height = decoded.height;
-        if (!file.thumbUrl) {
+        if (!file.thumbUrl || /\.tiff?$/i.test(file.originalName || '')) {
           file.thumbUrl = createThumbnailDataUrl(decoded.bitmap, decoded.width, decoded.height);
         }
         bitmapCache.set(file.id, decoded.bitmap);

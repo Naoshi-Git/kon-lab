@@ -1,6 +1,6 @@
 /* ==========================================================================
-   N-in-1 PDF & A3 Print Tool v2.1.0 — App-Specific Styles
-   Built on top of ../shared/t3-ui.css v2.0.0 (Light & Dark themes)
+   N-in-1 PDF & A3 Print Tool v2.2.0 — App-Specific Styles
+   Built on top of ../shared/t3-ui.css v2.2.0 (Light & Dark themes)
    ========================================================================== */
 
 :root {
@@ -88,25 +88,30 @@
   margin: 4px 0 0;
 }
 
-.n1-help-icon {
-  display: inline-flex;
-  align-items: center;
+.n1-pop-footer-link-row {
+  display: flex;
   justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 50%;
-  border: 1px solid var(--t3-border-strong);
-  color: var(--t3-text-muted);
-  font-size: 10px;
-  font-weight: 600;
-  cursor: help;
-  margin-left: 4px;
-  flex-shrink: 0;
+  padding-top: 8px;
+  margin-top: 8px;
+  border-top: 1px solid var(--t3-border-subtle);
 }
 
-.n1-label-inline {
+.n1-pop-guide-link {
   display: inline-flex;
   align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t3-text-muted);
+  text-decoration: none;
+  padding: 2px 6px;
+  border-radius: var(--t3-radius-sm);
+  transition: color 0.12s, background-color 0.12s;
+}
+
+.n1-pop-guide-link:hover {
+  color: var(--t3-accent);
+  background: var(--t3-accent-soft);
 }
 
 .n1-pop-actions-stack {
@@ -392,6 +397,10 @@
 .slot:hover .slot-overlay,
 .slot:focus-within .slot-overlay {
   opacity: 1;
+}
+
+.slot.is-loading {
+  background-color: #f8fafc;
 }
 
 .slot.is-skipped {

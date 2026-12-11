@@ -1,6 +1,6 @@
 /**
- * N-in-1 PDF Layout Generator v2.1.0
- * - LRU page bitmap cache (max 64 entries) via KonLabT3.createLRUMap
+ * N-in-1 PDF Layout Generator v2.2.0
+ * - LRU page bitmap cache (max 256 entries) + eager Sheet-1 & lazy off-screen rendering
  * - Settings persistence in localStorage (`n1pdf-settings-v2`)
  * - Last-file ArrayBuffer cache & auto-restore via KonLabT3.Cache (`n1pdf-last-file`, <= 25 MB)
  * - Paper sizes (A4/A3/B5/Letter), custom grid cols×rows, cell gap, margins, page range, dividers
@@ -19,6 +19,7 @@
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
   const DECODE_CONCURRENCY = 3;
+  const INITIAL_EAGER_PAGES = 16;
 
   const PAPER_SIZES = {
     A4: { label: 'A4', wMm: 210, hMm: 297, wPt: 595.28, hPt: 841.89 },
@@ -52,14 +53,11 @@
   // LRU Bitmap Cache & Render Lifecycle
   const activeBlobUrls = new Set();
   const pageBitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
-    ? window.KonLabT3.createLRUMap(64, (_, entry) => {
-        if (entry && entry.canvas) {
-          entry.canvas.width = 0;
-          entry.canvas.height = 0;
-        }
-      })
+    ? window.KonLabT3.createLRUMap(256)
     : new Map();
   const inFlightRenders = new Map();
+  let pageLazyObserver = null;
+  let loadToken = 0;
   let renderToken = 0;
   let renderDebounceTimer = null;
   let renderRafId = null;
@@ -79,7 +77,6 @@
   const gridColsInput = document.getElementById('grid-cols-input');
   const gridRowsInput = document.getElementById('grid-rows-input');
   const layoutDirectionSelect = document.getElementById('layout-direction');
-  const zoomScaleSlider = document.getElementById('zoom-slider');
   const zoomScaleInput = document.getElementById('zoom-input');
 
   const globalPaddingInput = document.getElementById('global-margin-input');
@@ -115,6 +112,7 @@
   const btnZoomIn = document.getElementById('btn-preview-zoom-in');
   const btnZoomOut = document.getElementById('btn-preview-zoom-out');
   const previewZoomLevel = document.getElementById('preview-zoom-level');
+  const previewScrollArea = document.getElementById('preview-scroll-area');
   const previewContainer = document.getElementById('preview-container');
 
   const slotToolbarTemplate = document.getElementById('slot-toolbar-template');
@@ -277,7 +275,6 @@
     cellGapInput.value = String(cellGapMm);
     marginInput.value = String(marginMm);
     zoomScaleInput.value = globalScale.toFixed(2);
-    zoomScaleSlider.value = String(globalScale);
     pageRangeInput.value = pageRangeStr;
     dividerSelect.value = dividerMode;
   }
@@ -322,7 +319,15 @@
   }
 
   // Cache Management
+  function disconnectLazyObserver() {
+    if (pageLazyObserver) {
+      pageLazyObserver.disconnect();
+      pageLazyObserver = null;
+    }
+  }
+
   function clearPageCache() {
+    disconnectLazyObserver();
     activeBlobUrls.forEach((url) => URL.revokeObjectURL(url));
     activeBlobUrls.clear();
     pageBitmapCache.clear();
@@ -346,7 +351,7 @@
     const promise = (async () => {
       const page = await docSnapshot.getPage(pageIndex + 1);
       const baseViewport = page.getViewport({ scale: 1.0 });
-      const renderScale = Math.min(PREVIEW_MAX_WIDTH / baseViewport.width, PREVIEW_MAX_SCALE);
+      const renderScale = Math.min(PREVIEW_MAX_WIDTH / Math.max(1, baseViewport.width), PREVIEW_MAX_SCALE);
       const viewport = page.getViewport({ scale: renderScale });
 
       const offCanvas = document.createElement('canvas');
@@ -674,6 +679,7 @@
 
   // Core PDF Buffer Loader
   async function loadPdfFromBuffer(rawBuffer, fileName, opts = {}) {
+    const myLoadToken = ++loadToken;
     renderToken++;
     showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込んでいます...');
 
@@ -682,6 +688,13 @@
       const loadingTask = pdfjsLib.getDocument({ data: keptBuffer.slice(0) });
       const nextDoc = await loadingTask.promise;
 
+      if (myLoadToken !== loadToken) {
+        if (nextDoc && typeof nextDoc.destroy === 'function') {
+          try { await nextDoc.destroy(); } catch (_) {}
+        }
+        return;
+      }
+
       clearPageCache();
       if (originalPdfDoc && typeof originalPdfDoc.destroy === 'function') {
         try {
@@ -689,6 +702,13 @@
         } catch (_) {
           // ignore cleanup errors
         }
+      }
+
+      if (myLoadToken !== loadToken) {
+        if (nextDoc && typeof nextDoc.destroy === 'function') {
+          try { await nextDoc.destroy(); } catch (_) {}
+        }
+        return;
       }
 
       currentFileName = fileName;
@@ -708,9 +728,13 @@
         await cacheLastPdf(keptBuffer, fileName);
       }
 
+      if (myLoadToken !== loadToken) return;
+
       updateExportButtonsDisabled();
       updateSummaryUI();
       await renderLayout();
+
+      if (myLoadToken !== loadToken) return;
 
       if (opts.fromCache) {
         notify('前回のPDFをキャッシュから復元しました', 'info');
@@ -719,10 +743,12 @@
       }
     } catch (err) {
       console.error(err);
-      if (!opts.fromCache) {
-        notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
+      if (myLoadToken === loadToken) {
+        if (!opts.fromCache) {
+          notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
+        }
+        hideLoading();
       }
-      hideLoading();
     }
   }
 
@@ -791,7 +817,10 @@
   // Decode uncached pages with bounded concurrency
   async function ensurePagesCached(uniqueIndices, myToken) {
     const uncached = uniqueIndices.filter((idx) => !pageBitmapCache.has(getCacheKey(idx)));
-    if (uncached.length === 0) return true;
+    if (uncached.length === 0) {
+      if (myToken === renderToken) hideLoading();
+      return true;
+    }
 
     showLoading(uncached.length, 'ページプレビューを生成中...');
     let completed = 0;
@@ -827,10 +856,31 @@
     return false;
   }
 
+  async function hydrateLazyImage(img, myToken) {
+    if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
+    if (!Number.isFinite(pageIndex)) return;
+    img.dataset.loaded = '1';
+    try {
+      const entry = await getCachedPageBitmap(pageIndex);
+      if (myToken !== renderToken || !entry || !entry.url) return;
+      img.src = entry.url;
+      if (img.parentElement) img.parentElement.classList.remove('is-loading');
+    } catch (err) {
+      img.dataset.loaded = '0';
+      console.error(`Lazy page ${pageIndex + 1} render error:`, err);
+    }
+  }
+
   // Render Layout
   async function renderLayout() {
     if (!originalPdfDoc) return;
     const myToken = ++renderToken;
+    disconnectLazyObserver();
+
+    const cols = gridCols;
+    const rows = gridRows;
+    const slotsPerSheet = cols * rows;
 
     const activeList = getActiveMapping();
     const uniqueIndices = [];
@@ -843,12 +893,11 @@
       }
     }
 
-    const ok = await ensurePagesCached(uniqueIndices, myToken);
-    if (!ok || myToken !== renderToken) return;
+    const eagerLimit = Math.max(slotsPerSheet * 2, INITIAL_EAGER_PAGES);
+    const eagerIndices = uniqueIndices.slice(0, eagerLimit);
 
-    const cols = gridCols;
-    const rows = gridRows;
-    const slotsPerSheet = cols * rows;
+    const ok = await ensurePagesCached(eagerIndices, myToken);
+    if (!ok || myToken !== renderToken) return;
 
     const paper = PAPER_SIZES[paperSize] || PAPER_SIZES.A4;
     const physicalW = orientation === 'Portrait' ? Math.min(paper.wMm, paper.hMm) : Math.max(paper.wMm, paper.hMm);
@@ -861,6 +910,7 @@
     const totalSheets = Math.max(1, Math.ceil(activeList.length / slotsPerSheet));
     const frag = document.createDocumentFragment();
     const sheetInfos = [];
+    const lazyImages = [];
 
     for (let s = 0; s < totalSheets; s++) {
       const wrapperEl = document.createElement('div');
@@ -980,6 +1030,11 @@
             img.style.transform = `scale(${globalScale})`;
             if (cached && cached.url) {
               img.src = cached.url;
+              img.dataset.loaded = '1';
+            } else {
+              img.dataset.pageIndex = String(slotItem.pageIndex);
+              slotEl.classList.add('is-loading');
+              lazyImages.push(img);
             }
             slotEl.appendChild(img);
 
@@ -1026,6 +1081,27 @@
     previewContainer.replaceChildren(frag);
     updateDeletedPagesTray();
     updateSummaryUI(sheetInfos);
+
+    if (lazyImages.length > 0) {
+      if (typeof IntersectionObserver === 'function') {
+        pageLazyObserver = new IntersectionObserver((entries) => {
+          if (myToken !== renderToken) return;
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              pageLazyObserver.unobserve(entry.target);
+              hydrateLazyImage(entry.target, myToken);
+            }
+          }
+        }, {
+          root: previewScrollArea || null,
+          rootMargin: '800px 0px',
+          threshold: 0.01
+        });
+        lazyImages.forEach((img) => pageLazyObserver.observe(img));
+      } else {
+        lazyImages.forEach((img) => hydrateLazyImage(img, myToken));
+      }
+    }
   }
 
   // Vector-preserving PDF Export via pdf-lib
@@ -1428,25 +1504,17 @@
       scheduleRender(0);
     });
 
-    // Slot zoom slider + stepper
-    zoomScaleSlider.addEventListener('input', () => {
-      globalScale = clamp(parseFloat(zoomScaleSlider.value) || 1.0, 0.1, 3.0);
-      zoomScaleInput.value = globalScale.toFixed(2);
-      saveSettings();
-      scheduleScaleUpdate();
-    });
+    // Slot zoom stepper
     zoomScaleInput.addEventListener('input', () => {
       const parsed = parseFloat(zoomScaleInput.value);
       if (!Number.isFinite(parsed)) return;
       globalScale = clamp(parsed, 0.1, 3.0);
-      zoomScaleSlider.value = String(globalScale);
       saveSettings();
       scheduleScaleUpdate();
     });
     zoomScaleInput.addEventListener('change', () => {
       const parsed = parseFloat(zoomScaleInput.value);
       globalScale = Number.isFinite(parsed) ? clamp(parsed, 0.1, 3.0) : 1.0;
-      zoomScaleSlider.value = String(globalScale);
       zoomScaleInput.value = globalScale.toFixed(2);
       saveSettings();
       scheduleScaleUpdate();

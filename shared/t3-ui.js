@@ -1,9 +1,10 @@
 /**
- * Web Tools Unified T3 UI Runtime v2.0.0
+ * Web Tools Unified T3 UI Runtime v2.2.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
- * - Compact floating tool settings popover (`data-t3-popover-toggle`)
+ * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
  * - Docked right side tab drawer (`data-t3-drawer-toggle` + `data-t3-tabs`)
+ * - Unified `?` beginner help tooltip system (`[data-t3-help]`)
  * - Built-in T3 Settings Modal (theme, IndexedDB cache management, sidebar reset, version & copyright)
  * - IndexedDB + LRU memory cache (`KonLabT3.Cache`, `KonLabT3.createLRUMap`)
  * - Toast notifications, number steppers, full-window drag & drop overlay
@@ -11,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.0.0';
+  const SUITE_VERSION = '2.2.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -443,7 +444,6 @@
     const sidebar = document.querySelector('.t3-sidebar');
     if (!sidebar) return;
 
-    // Restore saved width
     try {
       const saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10);
       if (Number.isFinite(saved) && saved >= 192 && saved <= 400) {
@@ -453,7 +453,6 @@
       // ignore
     }
 
-    // Add drag resizer handle
     let resizer = sidebar.querySelector('.t3-sidebar-resizer');
     if (!resizer) {
       resizer = document.createElement('div');
@@ -542,8 +541,20 @@
   /* ========================================================================
      Floating Settings Popover & Docked Right Side Tab Drawer
      ======================================================================== */
+  function syncPopoverRightOffset() {
+    const drawer = document.querySelector('.t3-right-drawer');
+    if (!drawer || drawer.classList.contains('collapsed') || global.innerWidth <= 960) {
+      document.documentElement.style.setProperty('--t3-popover-right', '14px');
+      return;
+    }
+    const rawVar = getComputedStyle(document.documentElement).getPropertyValue('--t3-right-drawer-w').trim();
+    const parsedVar = parseInt(rawVar, 10);
+    const rectW = Math.round(drawer.getBoundingClientRect().width);
+    const drawerW = rectW > 0 ? rectW : (Number.isFinite(parsedVar) ? parsedVar : 304);
+    document.documentElement.style.setProperty('--t3-popover-right', `${drawerW + 14}px`);
+  }
+
   function initPopoversAndDrawers() {
-    // Restore saved right drawer width
     try {
       const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
       if (Number.isFinite(saved) && saved >= 240 && saved <= 440) {
@@ -566,6 +577,7 @@
       syncBtn();
       btn.addEventListener('click', (e) => {
         e.stopPropagation();
+        syncPopoverRightOffset();
         pop.classList.toggle('open');
         syncBtn();
       });
@@ -586,6 +598,7 @@
         const isOpen = !drawer.classList.contains('collapsed');
         btn.classList.toggle('active', isOpen);
         btn.setAttribute('aria-expanded', String(isOpen));
+        syncPopoverRightOffset();
       };
       syncBtn();
       btn.addEventListener('click', () => {
@@ -601,7 +614,6 @@
         });
       });
 
-      // Right drawer left-edge resizer
       let resizer = drawer.querySelector('.t3-right-drawer-resizer');
       if (!resizer) {
         resizer = document.createElement('div');
@@ -626,6 +638,7 @@
         if (!dragging) return;
         const nextW = Math.min(440, Math.max(240, Math.round(startW + (startX - e.clientX))));
         document.documentElement.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
+        document.documentElement.style.setProperty('--t3-popover-right', `${nextW + 14}px`);
       });
       const stopDrag = () => {
         if (!dragging) return;
@@ -638,6 +651,7 @@
         } catch (_) {
           // ignore
         }
+        syncPopoverRightOffset();
         global.dispatchEvent(new Event('resize'));
       };
       resizer.addEventListener('pointerup', stopDrag);
@@ -658,9 +672,13 @@
       });
     });
 
-    // Close popovers on Esc
+    global.addEventListener('resize', syncPopoverRightOffset);
+    syncPopoverRightOffset();
+
+    // Close popovers / modal / help tooltip on Esc
     document.addEventListener('keydown', (e) => {
       if (e.key === 'Escape') {
+        hideHelpTooltip();
         document.querySelectorAll('.t3-floating-popover.open').forEach((pop) => {
           pop.classList.remove('open');
           const btn = document.querySelector(`[data-t3-popover-toggle="${pop.id}"]`);
@@ -674,6 +692,143 @@
           modal.classList.remove('open');
         }
       }
+    });
+  }
+
+  /* ========================================================================
+     Unified `?` Beginner Help Tooltip System (`[data-t3-help]`)
+     ======================================================================== */
+  let helpTooltipEl = null;
+  let activeHelpAnchor = null;
+  let helpPinned = false;
+
+  function ensureHelpTooltip() {
+    if (helpTooltipEl) return helpTooltipEl;
+    helpTooltipEl = document.createElement('div');
+    helpTooltipEl.className = 't3-help-tooltip';
+    helpTooltipEl.setAttribute('role', 'tooltip');
+    helpTooltipEl.innerHTML =
+      '<div class="t3-help-tooltip-title"></div>' +
+      '<div class="t3-help-tooltip-body"></div>';
+    document.body.appendChild(helpTooltipEl);
+    return helpTooltipEl;
+  }
+
+  function positionHelpTooltip(anchor) {
+    const tip = ensureHelpTooltip();
+    const rect = anchor.getBoundingClientRect();
+    const pad = 10;
+    const vw = global.innerWidth;
+    const vh = global.innerHeight;
+
+    tip.style.left = '-9999px';
+    tip.style.top = '-9999px';
+    tip.classList.add('open');
+
+    const tipRect = tip.getBoundingClientRect();
+    let left = rect.left + rect.width / 2 - tipRect.width / 2;
+    left = Math.max(pad, Math.min(vw - tipRect.width - pad, left));
+
+    let top = rect.bottom + 8;
+    if (top + tipRect.height + pad > vh) {
+      top = rect.top - tipRect.height - 8;
+    }
+    if (top < pad) {
+      top = pad;
+    }
+
+    tip.style.left = `${Math.round(left)}px`;
+    tip.style.top = `${Math.round(top)}px`;
+  }
+
+  function showHelpTooltip(anchor, pinned = false) {
+    if (!anchor) return;
+    const text = anchor.getAttribute('data-t3-help');
+    if (!text) return;
+    const title = anchor.getAttribute('data-t3-help-title') || '';
+    const tip = ensureHelpTooltip();
+    const titleEl = tip.querySelector('.t3-help-tooltip-title');
+    const bodyEl = tip.querySelector('.t3-help-tooltip-body');
+
+    if (activeHelpAnchor && activeHelpAnchor !== anchor) {
+      activeHelpAnchor.setAttribute('aria-expanded', 'false');
+    }
+    activeHelpAnchor = anchor;
+    helpPinned = pinned;
+    anchor.setAttribute('aria-expanded', 'true');
+
+    if (title) {
+      titleEl.textContent = title;
+      titleEl.style.display = 'block';
+    } else {
+      titleEl.textContent = '';
+      titleEl.style.display = 'none';
+    }
+    bodyEl.textContent = text;
+    positionHelpTooltip(anchor);
+  }
+
+  function hideHelpTooltip() {
+    if (activeHelpAnchor) {
+      activeHelpAnchor.setAttribute('aria-expanded', 'false');
+    }
+    activeHelpAnchor = null;
+    helpPinned = false;
+    if (helpTooltipEl) {
+      helpTooltipEl.classList.remove('open');
+    }
+  }
+
+  function initHelpTooltips() {
+    document.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-t3-help]');
+      if (btn) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (activeHelpAnchor === btn && helpPinned) {
+          hideHelpTooltip();
+        } else {
+          showHelpTooltip(btn, true);
+        }
+        return;
+      }
+      if (activeHelpAnchor) {
+        hideHelpTooltip();
+      }
+    });
+
+    document.addEventListener('mouseover', (e) => {
+      const btn = e.target.closest('[data-t3-help]');
+      if (!btn || helpPinned) return;
+      showHelpTooltip(btn, false);
+    });
+
+    document.addEventListener('mouseout', (e) => {
+      const btn = e.target.closest('[data-t3-help]');
+      if (!btn || helpPinned) return;
+      if (!btn.contains(e.relatedTarget)) {
+        hideHelpTooltip();
+      }
+    });
+
+    document.addEventListener('focusin', (e) => {
+      const btn = e.target.closest('[data-t3-help]');
+      if (!btn || helpPinned) return;
+      showHelpTooltip(btn, false);
+    });
+
+    document.addEventListener('focusout', (e) => {
+      const btn = e.target.closest('[data-t3-help]');
+      if (!btn || helpPinned) return;
+      hideHelpTooltip();
+    });
+
+    document.addEventListener('scroll', () => {
+      if (activeHelpAnchor) positionHelpTooltip(activeHelpAnchor);
+    }, true);
+
+    global.addEventListener('resize', () => {
+      if (activeHelpAnchor) positionHelpTooltip(activeHelpAnchor);
     });
   }
 
@@ -700,61 +855,61 @@
         </div>
         <div class="t3-modal-body">
           <div class="t3-card">
-            <div class="t3-row">
-              <div class="t3-row-info">
-                <div class="t3-row-title">外観テーマ</div>
-                <div class="t3-row-desc">ライト・ダーク・システム連動を切り替えます</div>
+            <div class="t3-setting-row-inline">
+              <div class="t3-setting-info">
+                <div class="t3-setting-label">外観テーマ</div>
+                <div class="t3-setting-desc">ライト・ダーク・システム連動を切り替えます</div>
               </div>
-              <div class="t3-row-ctrl">
-                <div class="t3-seg" data-t3-theme-seg>
-                  <button type="button" data-theme-val="light">ライト</button>
-                  <button type="button" data-theme-val="dark">ダーク</button>
-                  <button type="button" data-theme-val="system">自動</button>
+              <div class="t3-setting-ctrl">
+                <div class="t3-segmented" data-t3-theme-seg>
+                  <button type="button" class="t3-seg-btn" data-theme-val="light">ライト</button>
+                  <button type="button" class="t3-seg-btn" data-theme-val="dark">ダーク</button>
+                  <button type="button" class="t3-seg-btn" data-theme-val="system">自動</button>
                 </div>
               </div>
             </div>
-            <div class="t3-row">
-              <div class="t3-row-info">
-                <div class="t3-row-title">サイドバー幅</div>
-                <div class="t3-row-desc">ドラッグで変更した幅を既定値（248px）に戻します</div>
+            <div class="t3-setting-row-inline">
+              <div class="t3-setting-info">
+                <div class="t3-setting-label">サイドバー幅</div>
+                <div class="t3-setting-desc">ドラッグで変更した幅を既定値（248px）に戻します</div>
               </div>
-              <div class="t3-row-ctrl">
+              <div class="t3-setting-ctrl">
                 <button type="button" class="t3-btn t3-btn-sm" id="t3ResetSidebarBtn">リセット</button>
               </div>
             </div>
           </div>
 
           <div class="t3-card">
-            <div class="t3-row">
-              <div class="t3-row-info">
-                <div class="t3-row-title">ローカルキャッシュ保管</div>
-                <div class="t3-row-desc">作業中の設定・セッションを IndexedDB に自動保存して高速復元します</div>
+            <div class="t3-setting-row-inline">
+              <div class="t3-setting-info">
+                <div class="t3-setting-label">ローカルキャッシュ保管</div>
+                <div class="t3-setting-desc">作業中の設定・セッションを IndexedDB に自動保存して高速復元します</div>
               </div>
-              <div class="t3-row-ctrl">
+              <div class="t3-setting-ctrl">
                 <label class="t3-switch">
                   <input type="checkbox" id="t3CacheEnabledToggle">
                   <span class="t3-switch-track"></span>
                 </label>
               </div>
             </div>
-            <div class="t3-row">
-              <div class="t3-row-info">
-                <div class="t3-row-title">キャッシュ使用量</div>
-                <div class="t3-row-desc" id="t3CacheStatsText">計測中...</div>
+            <div class="t3-setting-row-inline">
+              <div class="t3-setting-info">
+                <div class="t3-setting-label">キャッシュ使用量</div>
+                <div class="t3-setting-desc" id="t3CacheStatsText">計測中...</div>
               </div>
-              <div class="t3-row-ctrl">
+              <div class="t3-setting-ctrl">
                 <button type="button" class="t3-btn t3-btn-sm t3-btn-danger" id="t3ClearCacheBtn">クリア</button>
               </div>
             </div>
           </div>
 
           <div class="t3-card">
-            <div class="t3-row">
-              <div class="t3-row-info">
-                <div class="t3-row-title">バージョン</div>
-                <div class="t3-row-desc">${appName}</div>
+            <div class="t3-setting-row-inline">
+              <div class="t3-setting-info">
+                <div class="t3-setting-label">バージョン</div>
+                <div class="t3-setting-desc">${appName}</div>
               </div>
-              <div class="t3-row-ctrl">
+              <div class="t3-setting-ctrl">
                 <span class="t3-badge">v${appVer}</span>
                 <span class="t3-badge t3-badge-accent">Suite v${SUITE_VERSION}</span>
               </div>
@@ -878,6 +1033,7 @@
     initSteppers();
     initSidebarToggleAndResize();
     initPopoversAndDrawers();
+    initHelpTooltips();
     initSettingsTriggers();
   }
 
@@ -901,6 +1057,9 @@
     openSettingsModal,
     setSidebarWidth,
     resetSidebarWidth,
+    syncPopoverRightOffset,
+    showHelpTooltip,
+    hideHelpTooltip,
     Cache,
     createLRUMap,
     formatBytes
