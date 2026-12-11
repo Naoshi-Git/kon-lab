@@ -1,6 +1,6 @@
 /* ==========================================================================
    Kon-Lab Unified T3 Design System (Light & Dark)
-   Shared across Top Portal, N-in-1 PDF, TIFF Annotator, and CryoARM Manual
+   Shared across Web Tools Portal, N-in-1 PDF, A3 PDF, and TIFF Annotator
    ========================================================================== */
 
 :root,
@@ -1049,4 +1049,492 @@ code {
 
 .hidden {
   display: none !important;
+}
+
+/* ==========================================================================
+   v2.0.0 Additions: Resizable Sidebar, Icon Footer, Floating Settings Popover,
+   Docked Right Side Tab Drawer, Settings Modal, Clean Empty Canvas
+   ========================================================================== */
+
+/* Sidebar horizontal resize handle */
+.t3-sidebar {
+  position: relative;
+}
+
+.t3-sidebar.resizing {
+  transition: none !important;
+  user-select: none;
+}
+
+.t3-sidebar-resizer {
+  position: absolute;
+  top: 0;
+  right: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 32;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.t3-sidebar-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.t3-sidebar-resizer:hover::after,
+.t3-sidebar.resizing .t3-sidebar-resizer::after {
+  background: var(--t3-accent);
+}
+
+.t3-sidebar.collapsed .t3-sidebar-resizer {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  .t3-sidebar-resizer {
+    display: none;
+  }
+}
+
+/* Compact T3 Sidebar Bottom Icon Footer (no bulky text) */
+.t3-sidebar-icon-footer {
+  padding: 8px 10px;
+  border-top: 1px solid var(--t3-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.t3-sidebar-icon-group {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.t3-version-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--t3-radius-pill);
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  color: var(--t3-text-muted);
+  font-family: var(--t3-font-mono);
+  font-size: 10.5px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  cursor: pointer;
+  transition: background-color 0.12s, color 0.12s, border-color 0.12s;
+}
+
+.t3-version-pill:hover {
+  background: var(--t3-surface-hover);
+  color: var(--t3-text);
+  border-color: var(--t3-border-strong);
+}
+
+/* Header top-right T3 icon group */
+.t3-header-icon-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--t3-radius-md);
+}
+
+.t3-icon-btn.active {
+  background: var(--t3-accent-soft);
+  color: var(--t3-accent);
+}
+
+/* Compact Floating Tool Settings Popover (T3 top-right style) */
+.t3-floating-popover {
+  position: fixed;
+  top: calc(var(--t3-header-h) + 8px);
+  right: 14px;
+  width: 292px;
+  max-width: calc(100vw - 28px);
+  max-height: calc(100vh - var(--t3-header-h) - 24px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 14px;
+  border: 1px solid var(--t3-border);
+  background: color-mix(in srgb, var(--t3-surface) 92%, transparent);
+  backdrop-filter: blur(18px);
+  -webkit-backdrop-filter: blur(18px);
+  box-shadow: var(--t3-shadow-lg);
+  z-index: 60;
+  opacity: 0;
+  transform: translateY(-6px) scale(0.985);
+  pointer-events: none;
+  visibility: hidden;
+  transition: opacity 0.14s ease, transform 0.16s cubic-bezier(0.2, 0, 0, 1), visibility 0.14s;
+}
+
+.t3-floating-popover.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  pointer-events: auto;
+  visibility: visible;
+}
+
+.t3-popover-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--t3-border-subtle);
+  flex-shrink: 0;
+}
+
+.t3-popover-title {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t3-text);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.t3-popover-body {
+  overflow-y: auto;
+  padding: 6px 0;
+}
+
+.t3-pop-section {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--t3-border-subtle);
+}
+
+.t3-pop-section:last-child {
+  border-bottom: none;
+}
+
+.t3-pop-section-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--t3-text-muted);
+  letter-spacing: 0.04em;
+  margin-bottom: 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.t3-pop-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 32px;
+  padding: 3px 0;
+}
+
+.t3-pop-row-label {
+  font-size: 12.5px;
+  color: var(--t3-text-secondary);
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.t3-pop-row .t3-select,
+.t3-pop-row .t3-input {
+  height: 28px;
+  font-size: 12.5px;
+  padding: 0 8px;
+}
+
+.t3-pop-row .t3-stepper {
+  height: 28px;
+}
+
+.t3-pop-row .t3-stepper button {
+  width: 26px;
+  height: 26px;
+}
+
+.t3-pop-row .t3-stepper input {
+  width: 44px;
+  font-size: 12.5px;
+}
+
+.t3-pop-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 7px 10px;
+  border: none;
+  border-radius: var(--t3-radius-md);
+  background: transparent;
+  color: var(--t3-text);
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease;
+}
+
+.t3-pop-action-row:hover {
+  background: var(--t3-surface-hover);
+}
+
+.t3-pop-action-row svg {
+  width: 15px;
+  height: 15px;
+  color: var(--t3-text-muted);
+  flex-shrink: 0;
+}
+
+.t3-pop-action-row.danger {
+  color: var(--t3-danger);
+}
+
+.t3-pop-action-row.danger svg {
+  color: var(--t3-danger);
+}
+
+/* Workspace body wrapper that hosts canvas + docked right drawer */
+.t3-workspace-row {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+  position: relative;
+}
+
+.t3-workspace-stage {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+/* Docked Right Side Tab Drawer (T3 right-panel split mode) */
+.t3-right-drawer {
+  width: var(--t3-right-drawer-w, 304px);
+  min-width: 240px;
+  max-width: 440px;
+  flex: 0 0 auto;
+  background: var(--t3-bg-sidebar);
+  border-left: 1px solid var(--t3-border);
+  display: flex;
+  flex-direction: column;
+  position: relative;
+  transition: width 0.18s ease, min-width 0.18s ease, border-color 0.18s ease;
+  z-index: 25;
+}
+
+.t3-right-drawer.collapsed {
+  width: 0 !important;
+  min-width: 0 !important;
+  border-left-color: transparent;
+  overflow: hidden;
+}
+
+.t3-right-drawer.resizing {
+  transition: none !important;
+  user-select: none;
+}
+
+.t3-right-drawer-resizer {
+  position: absolute;
+  top: 0;
+  left: -3px;
+  bottom: 0;
+  width: 7px;
+  cursor: col-resize;
+  z-index: 30;
+}
+
+.t3-right-drawer-resizer::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 2px;
+  background: transparent;
+  transition: background-color 0.14s ease;
+}
+
+.t3-right-drawer-resizer:hover::after,
+.t3-right-drawer.resizing .t3-right-drawer-resizer::after {
+  background: var(--t3-accent);
+}
+
+.t3-right-drawer-head {
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--t3-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.t3-right-drawer-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t3-tab-pane {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.t3-tab-pane.active {
+  display: flex;
+}
+
+@media (max-width: 960px) {
+  .t3-right-drawer {
+    position: fixed;
+    top: var(--t3-header-h);
+    right: 0;
+    bottom: 0;
+    width: min(320px, 88vw) !important;
+    box-shadow: var(--t3-shadow-lg);
+    z-index: 55;
+  }
+  .t3-right-drawer.collapsed {
+    width: 0 !important;
+  }
+  .t3-right-drawer-resizer {
+    display: none;
+  }
+}
+
+/* Minimal Clean Empty-State Canvas (replaces bulky upload boxes) */
+.t3-empty-canvas {
+  margin: auto;
+  max-width: 380px;
+  padding: 28px 24px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+}
+
+.t3-empty-icon {
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  box-shadow: var(--t3-shadow-xs);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--t3-text-secondary);
+}
+
+.t3-empty-icon svg {
+  width: 20px;
+  height: 20px;
+}
+
+.t3-empty-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--t3-text);
+  margin: 0;
+}
+
+.t3-empty-desc {
+  font-size: 12.5px;
+  color: var(--t3-text-muted);
+  margin: 0;
+  line-height: 1.55;
+}
+
+/* Global T3 Settings Modal */
+.t3-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: var(--t3-overlay-bg);
+  backdrop-filter: blur(4px);
+  z-index: 980;
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.t3-modal-backdrop.open {
+  display: flex;
+}
+
+.t3-modal {
+  width: 100%;
+  max-width: 460px;
+  border-radius: 16px;
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  box-shadow: var(--t3-shadow-lg);
+  overflow: hidden;
+  animation: t3ToastIn 0.16s ease-out;
+}
+
+.t3-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--t3-border-subtle);
+}
+
+.t3-modal-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: var(--t3-text);
+  margin: 0;
+}
+
+.t3-modal-body {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: min(74vh, 560px);
+  overflow-y: auto;
+}
+
+.t3-modal-foot {
+  padding: 12px 18px;
+  border-top: 1px solid var(--t3-border-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  color: var(--t3-text-muted);
+}
+
+/* Minimal Copyright line */
+.t3-copyright {
+  font-size: 11.5px;
+  color: var(--t3-text-muted);
+  font-variant-numeric: tabular-nums;
 }

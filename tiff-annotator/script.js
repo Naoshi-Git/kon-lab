@@ -1,8 +1,10 @@
 /**
- * TIFF Annotator — Kon-Lab
- * - 60fps HiDPI Canvas renderer with offscreen bitmap caching & rAF dirty-flag scheduler
- * - First-class multi-image workflow with per-image annotations, view transform, and undo/redo history
- * - High-quality JPEG (single & batch), stats log (.txt), and UTF-8 BOM CSV export
+ * TIFF Annotator v2.1.0 — Web Tools (Kon-Lab)
+ * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
+ * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
+ * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
+ * - Debounced (800ms) session persistence to KonLabT3.Cache (IndexedDB, up to 40 MB blobs) & localStorage prefs
+ * - High-quality JPEG (single & batch with configurable quality) and UTF-8 BOM CSV export
  */
 (function () {
   'use strict';
@@ -10,105 +12,144 @@
   // =========================================================================
   // Constants & Storage Keys
   // =========================================================================
-  const STORAGE_PALETTE = 'tiff_annotator_palette_v2';
-  const STORAGE_OPTS = 'tiff_annotator_options_v2';
+  const PREFS_KEY = 'tiff-annotator-prefs-v2';
+  const SESSION_CACHE_KEY = 'tiff-annotator-session-v2';
+  const MAX_SESSION_BLOB_BYTES = 40 * 1024 * 1024; // 40 MB total blob budget
+  const SESSION_SAVE_DEBOUNCE_MS = 800;
+  const MAX_CLASSES = 15;
   const MAX_HISTORY = 100;
   const MIN_ZOOM = 0.08;
   const MAX_ZOOM = 24;
   const RIGHT_DRAG_THRESHOLD = 4;
 
-  const DEFAULT_PALETTE = [
-    { color: '#ff00ff', tag: 'Magenta', isDefault: true },
-    { color: '#00ffff', tag: 'Cyan', isDefault: true },
-    { color: '#00ff00', tag: 'Lime', isDefault: true },
-    { color: '#ccff00', tag: 'Neon Yellow', isDefault: true },
-    { color: '#ff6600', tag: 'Orange', isDefault: true }
+  const DEFAULT_CLASSES = [
+    { id: 'cls_1', color: '#ff00ff', name: 'Magenta', visible: true },
+    { id: 'cls_2', color: '#00ffff', name: 'Cyan', visible: true },
+    { id: 'cls_3', color: '#00ff00', name: 'Lime', visible: true },
+    { id: 'cls_4', color: '#ccff00', name: 'Neon Yellow', visible: true },
+    { id: 'cls_5', color: '#ff6600', name: 'Orange', visible: true }
   ];
+
+  const PRESET_SWATCHES = [
+    '#ff00ff', '#00ffff', '#00ff00', '#ccff00', '#ff6600',
+    '#ef4444', '#3b82f6', '#a855f7', '#ec4899', '#facc15',
+    '#14b8a6', '#ffffff'
+  ];
+
+  const EYE_ON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></svg>';
+  const EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/></svg>';
+  const PALETTE_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/></svg>';
+  const TRASH_X_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>';
 
   // =========================================================================
   // DOM References
   // =========================================================================
   const dom = {
+    fileInput: document.getElementById('file-input'),
     mainView: document.getElementById('main-view'),
     canvas: document.getElementById('main-canvas'),
     emptyState: document.getElementById('empty-state'),
     emptyUploadBtn: document.getElementById('empty-upload-btn'),
-    dropZone: document.getElementById('drop-zone'),
-    fileInput: document.getElementById('file-input'),
-    addFilesBtn: document.getElementById('add-files-btn'),
-    clearAllFilesBtn: document.getElementById('clear-all-files-btn'),
-    fileListContainer: document.getElementById('file-list-container'),
-    imageCount: document.getElementById('image-count'),
 
     activeFileBadge: document.getElementById('active-file-badge'),
     activeFileName: document.getElementById('active-file-name'),
     activeFileDim: document.getElementById('active-file-dim'),
 
+    addFilesBtn: document.getElementById('add-files-btn'),
     undoBtn: document.getElementById('undo-btn'),
     redoBtn: document.getElementById('redo-btn'),
-    topbarCsvBtn: document.getElementById('topbar-csv-btn'),
-    topbarExportBtn: document.getElementById('topbar-export-btn'),
 
-    totalCountBadge: document.getElementById('total-count-badge'),
-    statsScopeSeg: document.getElementById('stats-scope-seg'),
-    statsContainer: document.getElementById('stats-container'),
-    newColorPicker: document.getElementById('new-color-picker'),
-    newColorHex: document.getElementById('new-color-hex'),
-    confirmAddColorBtn: document.getElementById('confirm-add-color-btn'),
-
-    toolModeSeg: document.getElementById('tool-mode-seg'),
-    modeAnnotateBtn: document.getElementById('mode-annotate-btn'),
-    modeDeleteBtn: document.getElementById('mode-delete-btn'),
-    radiusSlider: document.getElementById('radius-slider'),
-    radiusVal: document.getElementById('radius-val'),
-    thicknessSlider: document.getElementById('thickness-slider'),
-    thicknessVal: document.getElementById('thickness-val'),
-    textsizeSlider: document.getElementById('textsize-slider'),
-    textsizeVal: document.getElementById('textsize-val'),
-    optShowLabels: document.getElementById('opt-show-labels'),
-
-    multiStatsTableContainer: document.getElementById('multi-stats-table-container'),
-    statsTable: document.getElementById('stats-table'),
-
-    optSummary: document.getElementById('opt-summary'),
-    optLog: document.getElementById('opt-log'),
-    exportBtn: document.getElementById('export-btn'),
-    exportAllBtn: document.getElementById('export-all-btn'),
-    exportCsvBtn: document.getElementById('export-csv-btn'),
-
-    statusPill: document.getElementById('canvas-status-pill'),
-    statusColorDot: document.getElementById('status-color-dot'),
-    statusColorName: document.getElementById('status-color-name'),
+    quickClassDock: document.getElementById('quick-class-dock'),
+    quickClassPills: document.getElementById('quick-class-pills'),
     statusPointCount: document.getElementById('status-point-count'),
     statusCoords: document.getElementById('status-coords'),
 
     zoomOutBtn: document.getElementById('zoom-out-btn'),
     zoomInBtn: document.getElementById('zoom-in-btn'),
     zoomFitBtn: document.getElementById('zoom-fit-btn'),
-    zoomVal: document.getElementById('zoom-val')
+    zoomVal: document.getElementById('zoom-val'),
+
+    // Floating Settings Popover
+    settingsPopover: document.getElementById('tiffSettingsPopover'),
+    radiusInput: document.getElementById('radius-input'),
+    thicknessInput: document.getElementById('thickness-input'),
+    opacityInput: document.getElementById('opacity-input'),
+    optShowLabels: document.getElementById('opt-show-labels'),
+    jpegQualityInput: document.getElementById('jpeg-quality-input'),
+    optSummary: document.getElementById('opt-summary'),
+    popFitBtn: document.getElementById('pop-fit-btn'),
+    popClearMarkersBtn: document.getElementById('pop-clear-markers-btn'),
+    popExportBtn: document.getElementById('pop-export-btn'),
+    popExportAllBtn: document.getElementById('pop-export-all-btn'),
+    popExportCsvBtn: document.getElementById('pop-export-csv-btn'),
+
+    // Docked Right Drawer
+    rightDrawer: document.getElementById('tiffRightDrawer'),
+    tabImageCount: document.getElementById('tab-image-count'),
+    imageCount: document.getElementById('image-count'),
+    drawerAddFilesBtn: document.getElementById('drawer-add-files-btn'),
+    clearAllFilesBtn: document.getElementById('clear-all-files-btn'),
+    fileListEmpty: document.getElementById('file-list-empty'),
+    fileListContainer: document.getElementById('file-list-container'),
+
+    // Tab 2: Stats
+    statsCurrentTotal: document.getElementById('stats-current-total'),
+    statsCurrentContainer: document.getElementById('stats-current-container'),
+    statsAllTotal: document.getElementById('stats-all-total'),
+    statsAllContainer: document.getElementById('stats-all-container'),
+    multiStatsTableContainer: document.getElementById('multi-stats-table-container'),
+    statsTable: document.getElementById('stats-table'),
+    statsExportCsvBtn: document.getElementById('stats-export-csv-btn'),
+    statsExportJpgBtn: document.getElementById('stats-export-jpg-btn'),
+
+    // Tab 3: Class Manager
+    classCountBadge: document.getElementById('class-count-badge'),
+    resetClassesBtn: document.getElementById('reset-classes-btn'),
+    classListContainer: document.getElementById('class-list-container'),
+    newColorPicker: document.getElementById('new-color-picker'),
+    newClassName: document.getElementById('new-class-name'),
+    confirmAddColorBtn: document.getElementById('confirm-add-color-btn'),
+    newClassPresets: document.getElementById('new-class-presets')
   };
 
   const ctx = dom.canvas.getContext('2d', { alpha: true });
 
   // =========================================================================
-  // Application State (Single Source of Truth)
+  // LRU Decoded Bitmap Cache (12 entries, memory-safe eviction)
+  // =========================================================================
+  const bitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
+    ? window.KonLabT3.createLRUMap(12, (_key, bmp) => {
+        if (bmp && typeof bmp.close === 'function') {
+          try { bmp.close(); } catch (_) {}
+        } else if (bmp && bmp instanceof HTMLCanvasElement) {
+          bmp.width = 0;
+          bmp.height = 0;
+        }
+      })
+    : new Map();
+
+  const decodingInFlight = new Map();
+
+  // =========================================================================
+  // Application State
   // =========================================================================
   const state = {
-    files: [],          // Array<FileRecord>
+    files: [],
     activeFileId: null,
     nextFileSeq: 1,
     nextAnnSeq: 1,
+    nextClassSeq: 6,
 
-    palette: DEFAULT_PALETTE.map((p) => ({ ...p })),
-    currentColor: DEFAULT_PALETTE[0].color,
-    toolMode: 'annotate', // 'annotate' | 'delete'
-    statsScope: 'active', // 'active' | 'all'
+    classes: DEFAULT_CLASSES.map((c) => ({ ...c })),
+    activeClassId: DEFAULT_CLASSES[0].id,
+    expandedPresetClassId: null,
 
     radius: 10,
     thickness: 2,
+    opacity: 100,
     textSize: 16,
     showLabels: true,
-    exportWithLog: false,
+    jpegQuality: 95,
     exportWithSummary: false
   };
 
@@ -124,7 +165,9 @@
   // Pointer & Keyboard Interaction State
   const interaction = {
     spacePressed: false,
+    shiftPressed: false,
     isPanning: false,
+    panPointerId: null,
     panStartClientX: 0,
     panStartClientY: 0,
     panOriginX: 0,
@@ -138,36 +181,27 @@
 
     // Marker dragging
     isDraggingMarker: false,
+    dragPointerId: null,
     draggedMarker: null,
     dragSnapshot: null,
     dragDirty: false,
+    dragStartImgX: 0,
+    dragStartImgY: 0,
 
     // Hover feedback
     hoveredMarkerId: null,
     cursorImagePos: null
   };
 
+  let sessionSaveTimer = null;
+
   // =========================================================================
   // Helpers
   // =========================================================================
-  function notify(msg, type = 'info') {
+  function notify(msg, type = 'info', duration = 2600) {
     if (window.KonLabT3 && typeof window.KonLabT3.showToast === 'function') {
-      window.KonLabT3.showToast(msg, type);
+      window.KonLabT3.showToast(msg, type, duration);
     }
-  }
-
-  function getActiveFile() {
-    if (!state.activeFileId) return null;
-    return state.files.find((f) => f.id === state.activeFileId) || null;
-  }
-
-  function cloneAnnotations(list) {
-    return list.map((a) => ({ id: a.id, x: a.x, y: a.y, color: a.color }));
-  }
-
-  function getPaletteItem(color) {
-    const lower = (color || '').toLowerCase();
-    return state.palette.find((p) => p.color.toLowerCase() === lower) || null;
   }
 
   function clamp(val, min, max) {
@@ -183,76 +217,289 @@
     return `"${str.replace(/"/g, '""')}"`;
   }
 
-  function disposeFileRecord(file) {
-    if (!file || !file.bitmap) return;
-    if (typeof ImageBitmap !== 'undefined' && file.bitmap instanceof ImageBitmap) {
-      try { file.bitmap.close(); } catch (_) {}
-    } else if (file.bitmap instanceof HTMLCanvasElement) {
-      file.bitmap.width = 0;
-      file.bitmap.height = 0;
+  function getActiveFile() {
+    if (!state.activeFileId) return null;
+    return state.files.find((f) => f.id === state.activeFileId) || null;
+  }
+
+  function getClassById(classId) {
+    return state.classes.find((c) => c.id === classId) || null;
+  }
+
+  function getActiveClass() {
+    return getClassById(state.activeClassId) || state.classes[0] || null;
+  }
+
+  function resolveMarkerColor(ann) {
+    const cls = getClassById(ann.classId);
+    return cls ? cls.color : (ann.color || '#ff00ff');
+  }
+
+  function isMarkerVisible(ann) {
+    const cls = getClassById(ann.classId);
+    return cls ? cls.visible !== false : true;
+  }
+
+  function cloneAnnotations(list) {
+    return list.map((a) => ({
+      id: a.id,
+      x: a.x,
+      y: a.y,
+      classId: a.classId,
+      color: resolveMarkerColor(a)
+    }));
+  }
+
+  function closePopover(popEl) {
+    if (!popEl) return;
+    popEl.classList.remove('open');
+    const btn = document.querySelector(`[data-t3-popover-toggle="${popEl.id}"]`);
+    if (btn) {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-expanded', 'false');
     }
-    file.bitmap = null;
   }
 
   // =========================================================================
-  // Settings Persistence
+  // Preferences Persistence (localStorage: tiff-annotator-prefs-v2)
   // =========================================================================
-  function loadSettings() {
+  function syncSettingsControls() {
+    dom.radiusInput.value = String(state.radius);
+    dom.thicknessInput.value = String(state.thickness);
+    dom.opacityInput.value = String(state.opacity);
+    dom.optShowLabels.checked = state.showLabels;
+    dom.jpegQualityInput.value = String(state.jpegQuality);
+    dom.optSummary.checked = state.exportWithSummary;
+  }
+
+  function loadPrefs() {
     try {
-      const savedPalette = localStorage.getItem(STORAGE_PALETTE);
-      if (savedPalette) {
-        const parsed = JSON.parse(savedPalette);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          state.palette = parsed.map((p) => ({
-            color: String(p.color || '#ff00ff').toLowerCase(),
-            tag: String(p.tag || 'Tag'),
-            isDefault: !!p.isDefault
+      const raw = localStorage.getItem(PREFS_KEY);
+      if (raw) {
+        const prefs = JSON.parse(raw);
+        if (Array.isArray(prefs.classes) && prefs.classes.length > 0) {
+          state.classes = prefs.classes.slice(0, MAX_CLASSES).map((c, i) => ({
+            id: String(c.id || `cls_${i + 1}`),
+            color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color.toLowerCase() : '#ff00ff',
+            name: String(c.name || `クラス ${i + 1}`),
+            visible: c.visible !== false
           }));
-          state.currentColor = state.palette[0].color;
+          const maxNum = state.classes.reduce((m, c) => {
+            const match = /^cls_(\d+)$/.exec(c.id);
+            return match ? Math.max(m, parseInt(match[1], 10)) : m;
+          }, 5);
+          state.nextClassSeq = maxNum + 1;
         }
-      }
-      const savedOpts = localStorage.getItem(STORAGE_OPTS);
-      if (savedOpts) {
-        const opts = JSON.parse(savedOpts);
-        state.exportWithLog = !!opts.log;
-        state.exportWithSummary = !!opts.summary;
-        state.showLabels = opts.showLabels !== undefined ? !!opts.showLabels : true;
-        if (Number.isFinite(opts.radius)) state.radius = clamp(opts.radius, 2, 100);
-        if (Number.isFinite(opts.thickness)) state.thickness = clamp(opts.thickness, 1, 20);
-        if (Number.isFinite(opts.textSize)) state.textSize = clamp(opts.textSize, 10, 60);
+        if (prefs.activeClassId && getClassById(prefs.activeClassId)) {
+          state.activeClassId = prefs.activeClassId;
+        } else {
+          state.activeClassId = state.classes[0].id;
+        }
+        if (Number.isFinite(prefs.radius)) state.radius = clamp(Math.round(prefs.radius), 2, 100);
+        if (Number.isFinite(prefs.thickness)) state.thickness = clamp(Math.round(prefs.thickness), 1, 20);
+        if (Number.isFinite(prefs.opacity)) state.opacity = clamp(Math.round(prefs.opacity), 10, 100);
+        if (Number.isFinite(prefs.textSize)) state.textSize = clamp(Math.round(prefs.textSize), 10, 60);
+        if (typeof prefs.showLabels === 'boolean') state.showLabels = prefs.showLabels;
+        if (Number.isFinite(prefs.jpegQuality)) state.jpegQuality = clamp(Math.round(prefs.jpegQuality), 50, 100);
+        if (typeof prefs.exportWithSummary === 'boolean') state.exportWithSummary = prefs.exportWithSummary;
       }
     } catch (_) {
       // ignore corrupted storage
     }
-
-    dom.optLog.checked = state.exportWithLog;
-    dom.optSummary.checked = state.exportWithSummary;
-    dom.optShowLabels.checked = state.showLabels;
-
-    dom.radiusSlider.value = String(state.radius);
-    dom.radiusVal.textContent = String(state.radius);
-    dom.thicknessSlider.value = String(state.thickness);
-    dom.thicknessVal.textContent = String(state.thickness);
-    dom.textsizeSlider.value = String(state.textSize);
-    dom.textsizeVal.textContent = String(state.textSize);
+    syncSettingsControls();
   }
 
-  function saveSettings() {
+  function savePrefs() {
     try {
-      localStorage.setItem(STORAGE_PALETTE, JSON.stringify(state.palette));
       localStorage.setItem(
-        STORAGE_OPTS,
+        PREFS_KEY,
         JSON.stringify({
-          log: state.exportWithLog,
-          summary: state.exportWithSummary,
-          showLabels: state.showLabels,
+          classes: state.classes,
+          activeClassId: state.activeClassId,
           radius: state.radius,
           thickness: state.thickness,
-          textSize: state.textSize
+          opacity: state.opacity,
+          textSize: state.textSize,
+          showLabels: state.showLabels,
+          jpegQuality: state.jpegQuality,
+          exportWithSummary: state.exportWithSummary
         })
       );
     } catch (_) {
       // ignore storage quota errors
+    }
+  }
+
+  // =========================================================================
+  // Session Cache Persistence (KonLabT3.Cache — IndexedDB, 800ms debounce)
+  // =========================================================================
+  function scheduleSessionSave() {
+    if (!window.KonLabT3 || !window.KonLabT3.Cache || !window.KonLabT3.Cache.isEnabled()) return;
+    if (sessionSaveTimer !== null) clearTimeout(sessionSaveTimer);
+    sessionSaveTimer = setTimeout(() => {
+      sessionSaveTimer = null;
+      saveSessionToCache();
+    }, SESSION_SAVE_DEBOUNCE_MS);
+  }
+
+  async function saveSessionToCache() {
+    if (!window.KonLabT3 || !window.KonLabT3.Cache || !window.KonLabT3.Cache.isEnabled()) return;
+
+    if (state.files.length === 0) {
+      await window.KonLabT3.Cache.del(SESSION_CACHE_KEY);
+      return;
+    }
+
+    let blobBytesUsed = 0;
+    const serializedFiles = [];
+
+    for (const f of state.files) {
+      const blobSize = f.blob ? f.blob.size : 0;
+      if (!f.blob || blobBytesUsed + blobSize > MAX_SESSION_BLOB_BYTES) {
+        continue;
+      }
+      blobBytesUsed += blobSize;
+      serializedFiles.push({
+        id: f.id,
+        name: f.name,
+        originalName: f.originalName,
+        width: f.width,
+        height: f.height,
+        thumbUrl: f.thumbUrl,
+        annotations: cloneAnnotations(f.annotations),
+        blob: f.blob
+      });
+    }
+
+    if (serializedFiles.length === 0) return;
+
+    const payload = {
+      version: '2.1.0',
+      savedAt: Date.now(),
+      activeFileId: serializedFiles.some((f) => f.id === state.activeFileId)
+        ? state.activeFileId
+        : serializedFiles[0].id,
+      classes: state.classes.map((c) => ({ ...c })),
+      activeClassId: state.activeClassId,
+      settings: {
+        radius: state.radius,
+        thickness: state.thickness,
+        opacity: state.opacity,
+        textSize: state.textSize,
+        showLabels: state.showLabels,
+        jpegQuality: state.jpegQuality,
+        exportWithSummary: state.exportWithSummary
+      },
+      files: serializedFiles
+    };
+
+    const metaEstimate = 16 * 1024;
+    await window.KonLabT3.Cache.set(SESSION_CACHE_KEY, payload, {
+      sizeBytes: blobBytesUsed + metaEstimate
+    });
+  }
+
+  async function restoreSessionFromCache() {
+    if (!window.KonLabT3 || !window.KonLabT3.Cache || !window.KonLabT3.Cache.isEnabled()) return false;
+    try {
+      const cached = await window.KonLabT3.Cache.get(SESSION_CACHE_KEY);
+      if (!cached || !Array.isArray(cached.files) || cached.files.length === 0) return false;
+
+      if (Array.isArray(cached.classes) && cached.classes.length > 0) {
+        state.classes = cached.classes.slice(0, MAX_CLASSES).map((c, i) => ({
+          id: String(c.id || `cls_${i + 1}`),
+          color: /^#[0-9a-f]{6}$/i.test(c.color || '') ? c.color.toLowerCase() : '#ff00ff',
+          name: String(c.name || `クラス ${i + 1}`),
+          visible: c.visible !== false
+        }));
+        const maxCls = state.classes.reduce((m, c) => {
+          const match = /^cls_(\d+)$/.exec(c.id);
+          return match ? Math.max(m, parseInt(match[1], 10)) : m;
+        }, 5);
+        state.nextClassSeq = maxCls + 1;
+      }
+
+      if (cached.activeClassId && getClassById(cached.activeClassId)) {
+        state.activeClassId = cached.activeClassId;
+      } else {
+        state.activeClassId = state.classes[0].id;
+      }
+
+      if (cached.settings) {
+        const s = cached.settings;
+        if (Number.isFinite(s.radius)) state.radius = clamp(Math.round(s.radius), 2, 100);
+        if (Number.isFinite(s.thickness)) state.thickness = clamp(Math.round(s.thickness), 1, 20);
+        if (Number.isFinite(s.opacity)) state.opacity = clamp(Math.round(s.opacity), 10, 100);
+        if (Number.isFinite(s.textSize)) state.textSize = clamp(Math.round(s.textSize), 10, 60);
+        if (typeof s.showLabels === 'boolean') state.showLabels = s.showLabels;
+        if (Number.isFinite(s.jpegQuality)) state.jpegQuality = clamp(Math.round(s.jpegQuality), 50, 100);
+        if (typeof s.exportWithSummary === 'boolean') state.exportWithSummary = s.exportWithSummary;
+        syncSettingsControls();
+      }
+
+      let maxFileSeq = 0;
+      let maxAnnSeq = 0;
+      const restoredFiles = [];
+
+      for (const item of cached.files) {
+        if (!item || !item.blob) continue;
+        const fMatch = /^file_(\d+)$/.exec(item.id || '');
+        if (fMatch) maxFileSeq = Math.max(maxFileSeq, parseInt(fMatch[1], 10));
+
+        const anns = Array.isArray(item.annotations)
+          ? item.annotations.map((a) => {
+              const idNum = Number(a.id) || ++maxAnnSeq;
+              if (idNum > maxAnnSeq) maxAnnSeq = idNum;
+              const classId = (a.classId && getClassById(a.classId))
+                ? a.classId
+                : state.classes[0].id;
+              return {
+                id: idNum,
+                x: Number(a.x) || 0,
+                y: Number(a.y) || 0,
+                classId,
+                color: getClassById(classId)?.color || a.color || '#ff00ff'
+              };
+            })
+          : [];
+
+        restoredFiles.push({
+          id: item.id || `file_${++maxFileSeq}`,
+          name: item.name || 'image',
+          originalName: item.originalName || 'image.png',
+          width: Number(item.width) || 1,
+          height: Number(item.height) || 1,
+          blob: item.blob,
+          thumbUrl: item.thumbUrl || '',
+          annotations: anns,
+          view: { scale: 1, panX: 0, panY: 0, initialized: false },
+          history: { undo: [], redo: [] },
+          selectedId: null
+        });
+      }
+
+      if (restoredFiles.length === 0) return false;
+
+      state.nextFileSeq = maxFileSeq + 1;
+      state.nextAnnSeq = maxAnnSeq + 1;
+      state.files = restoredFiles;
+      state.activeFileId = restoredFiles.some((f) => f.id === cached.activeFileId)
+        ? cached.activeFileId
+        : restoredFiles[0].id;
+
+      const active = getActiveFile();
+      if (active) {
+        await ensureFileBitmap(active);
+        fitView(active);
+      }
+
+      updateAllUI();
+      scheduleRender();
+      notify('前回の作業セッションをキャッシュから復元しました', 'info', 3000);
+      return true;
+    } catch (err) {
+      console.warn('Session restore skipped:', err);
+      return false;
     }
   }
 
@@ -268,6 +515,7 @@
     }
     file.history.redo.length = 0;
     updateHistoryButtons();
+    scheduleSessionSave();
   }
 
   function undo() {
@@ -279,9 +527,9 @@
       file.selectedId = null;
     }
     updateHistoryButtons();
-    updateStatsUI();
-    updateFileListUI();
+    updateDynamicCountsUI();
     scheduleRender();
+    scheduleSessionSave();
   }
 
   function redo() {
@@ -293,9 +541,9 @@
       file.selectedId = null;
     }
     updateHistoryButtons();
-    updateStatsUI();
-    updateFileListUI();
+    updateDynamicCountsUI();
     scheduleRender();
+    scheduleSessionSave();
   }
 
   function updateHistoryButtons() {
@@ -305,7 +553,7 @@
   }
 
   // =========================================================================
-  // Image Decoding & Caching (Offscreen Canvas / ImageBitmap)
+  // Image Decoding & LRU Bitmap Cache
   // =========================================================================
   function createThumbnailDataUrl(source, srcW, srcH) {
     const maxDim = 72;
@@ -344,17 +592,17 @@
     return { bitmap: offscreen, width: tiff.width, height: tiff.height };
   }
 
-  async function decodeStandardImage(file) {
+  async function decodeStandardImage(blob, fileName = '') {
     if (typeof createImageBitmap === 'function') {
       try {
-        const bitmap = await createImageBitmap(file);
+        const bitmap = await createImageBitmap(blob);
         return { bitmap, width: bitmap.width, height: bitmap.height };
       } catch (_) {
         // fallback below
       }
     }
     return new Promise((resolve, reject) => {
-      const url = URL.createObjectURL(file);
+      const url = URL.createObjectURL(blob);
       const img = new Image();
       img.onload = () => {
         const offscreen = document.createElement('canvas');
@@ -366,10 +614,47 @@
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        reject(new Error(`画像を読み込めませんでした: ${file.name}`));
+        reject(new Error(`画像を読み込めませんでした: ${fileName}`));
       };
       img.src = url;
     });
+  }
+
+  async function decodeBlob(blob, fileName = '') {
+    const isTiff = /\.tiff?$/i.test(fileName) || blob.type === 'image/tiff';
+    if (isTiff) {
+      const buffer = await blob.arrayBuffer();
+      return decodeTiffToCanvas(buffer);
+    }
+    return decodeStandardImage(blob, fileName);
+  }
+
+  async function ensureFileBitmap(file) {
+    if (!file) return null;
+    const cached = bitmapCache.get(file.id);
+    if (cached) return cached;
+
+    if (decodingInFlight.has(file.id)) {
+      return decodingInFlight.get(file.id);
+    }
+
+    const promise = (async () => {
+      try {
+        const decoded = await decodeBlob(file.blob, file.originalName);
+        file.width = decoded.width;
+        file.height = decoded.height;
+        if (!file.thumbUrl) {
+          file.thumbUrl = createThumbnailDataUrl(decoded.bitmap, decoded.width, decoded.height);
+        }
+        bitmapCache.set(file.id, decoded.bitmap);
+        return decoded.bitmap;
+      } finally {
+        decodingInFlight.delete(file.id);
+      }
+    })();
+
+    decodingInFlight.set(file.id, promise);
+    return promise;
   }
 
   async function loadSingleFile(file) {
@@ -379,24 +664,20 @@
       throw new Error(`未対応のファイル形式です: ${file.name}`);
     }
 
-    let decoded;
-    if (isTiff) {
-      const buffer = await file.arrayBuffer();
-      decoded = decodeTiffToCanvas(buffer);
-    } else {
-      decoded = await decodeStandardImage(file);
-    }
-
+    const decoded = await decodeBlob(file, file.name);
+    const id = `file_${state.nextFileSeq++}`;
     const baseName = file.name.replace(/\.[^/.]+$/, '');
     const thumbUrl = createThumbnailDataUrl(decoded.bitmap, decoded.width, decoded.height);
 
+    bitmapCache.set(id, decoded.bitmap);
+
     return {
-      id: `file_${state.nextFileSeq++}`,
+      id,
       name: baseName,
       originalName: file.name,
       width: decoded.width,
       height: decoded.height,
-      bitmap: decoded.bitmap,
+      blob: file,
       thumbUrl,
       annotations: [],
       view: { scale: 1, panX: 0, panY: 0, initialized: false },
@@ -431,10 +712,11 @@
 
     if (addedCount > 0) {
       if (!state.activeFileId || filesArr.length === 1) {
-        switchActiveFile(firstAddedId);
+        await switchActiveFile(firstAddedId);
       } else {
         updateAllUI();
       }
+      scheduleSessionSave();
       notify(
         addedCount === 1
           ? `「${state.files.find((f) => f.id === firstAddedId).originalName}」を読み込みました`
@@ -449,51 +731,73 @@
     dom.fileInput.value = '';
   }
 
-  function switchActiveFile(fileId) {
+  async function switchActiveFile(fileId) {
     const target = state.files.find((f) => f.id === fileId);
     if (!target) return;
     state.activeFileId = target.id;
     interaction.hoveredMarkerId = null;
     interaction.cursorImagePos = null;
 
+    await ensureFileBitmap(target);
     if (!target.view.initialized) {
       fitView(target);
     }
 
     updateAllUI();
     scheduleRender();
+    scheduleSessionSave();
   }
 
   function removeFile(fileId) {
     const idx = state.files.findIndex((f) => f.id === fileId);
     if (idx === -1) return;
     const [removed] = state.files.splice(idx, 1);
-    disposeFileRecord(removed);
+    bitmapCache.delete(removed.id);
 
     if (state.files.length === 0) {
       state.activeFileId = null;
     } else if (state.activeFileId === fileId) {
       const nextIdx = Math.min(idx, state.files.length - 1);
-      state.activeFileId = state.files[nextIdx].id;
-      const active = getActiveFile();
-      if (active && !active.view.initialized) fitView(active);
+      const nextFile = state.files[nextIdx];
+      state.activeFileId = nextFile.id;
+      ensureFileBitmap(nextFile).then(() => {
+        if (!nextFile.view.initialized) fitView(nextFile);
+        scheduleRender();
+      });
     }
 
     interaction.hoveredMarkerId = null;
     updateAllUI();
     scheduleRender();
+    scheduleSessionSave();
   }
 
   function clearAllFiles() {
     if (state.files.length === 0) return;
-    state.files.forEach(disposeFileRecord);
+    bitmapCache.clear();
     state.files = [];
     state.activeFileId = null;
     interaction.hoveredMarkerId = null;
     interaction.cursorImagePos = null;
     updateAllUI();
     scheduleRender();
+    scheduleSessionSave();
     notify('すべての画像をクリアしました');
+  }
+
+  function clearActiveFileMarkers() {
+    const file = getActiveFile();
+    if (!file || file.annotations.length === 0) {
+      notify('消去するマーカーがありません', 'info');
+      return;
+    }
+    pushHistory(file);
+    file.annotations = [];
+    file.selectedId = null;
+    interaction.hoveredMarkerId = null;
+    updateDynamicCountsUI();
+    scheduleRender();
+    notify('現在の画像のマーカーを全消去しました（Ctrl+Zで復元可能）', 'info');
   }
 
   // =========================================================================
@@ -501,7 +805,7 @@
   // =========================================================================
   function fitView(file = getActiveFile()) {
     if (!file || viewport.width === 0 || viewport.height === 0) return;
-    const pad = 40;
+    const pad = 44;
     const availW = Math.max(40, viewport.width - pad * 2);
     const availH = Math.max(40, viewport.height - pad * 2);
     const fitScale = clamp(Math.min(availW / file.width, availH / file.height), MIN_ZOOM, 1);
@@ -549,6 +853,7 @@
     let best = Infinity;
     for (let i = file.annotations.length - 1; i >= 0; i--) {
       const a = file.annotations[i];
+      if (!isMarkerVisible(a)) continue;
       const d = dist(imgPos, a);
       if (d < hitDist && d < best) {
         best = d;
@@ -599,7 +904,13 @@
     ctx.clearRect(0, 0, dom.canvas.width, dom.canvas.height);
 
     const file = getActiveFile();
-    if (!file || !file.bitmap) return;
+    if (!file) return;
+
+    const bitmap = bitmapCache.get(file.id);
+    if (!bitmap) {
+      ensureFileBitmap(file).then(() => scheduleRender());
+      return;
+    }
 
     const { scale, panX, panY } = file.view;
     const drawW = file.width * scale;
@@ -621,7 +932,7 @@
     // Cached bitmap draw
     ctx.imageSmoothingEnabled = scale < 4;
     ctx.imageSmoothingQuality = 'high';
-    ctx.drawImage(file.bitmap, panX, panY, drawW, drawH);
+    ctx.drawImage(bitmap, panX, panY, drawW, drawH);
 
     // Crisp hairline border around image
     ctx.strokeStyle = isDark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(24, 24, 27, 0.14)';
@@ -635,7 +946,7 @@
     drawAnnotations(ctx, file.annotations, {
       selectedId: file.selectedId,
       hoveredId: interaction.hoveredMarkerId,
-      deleteHighlight: state.toolMode === 'delete',
+      deleteHighlight: interaction.shiftPressed,
       invScale: 1 / scale
     });
     ctx.restore();
@@ -649,67 +960,85 @@
     const counters = Object.create(null);
     const lastIndices = Object.create(null);
     for (let i = 0; i < list.length; i++) {
-      const c = list[i].color;
-      counters[c] = (counters[c] || 0) + 1;
-      lastIndices[c] = i;
+      const ann = list[i];
+      if (!isMarkerVisible(ann)) continue;
+      counters[ann.classId] = (counters[ann.classId] || 0) + 1;
+      lastIndices[ann.classId] = i;
     }
 
     const r = state.radius;
     const lw = state.thickness;
     const ts = state.textSize;
+    const alpha = clamp(state.opacity / 100, 0.1, 1);
     const invScale = opts.invScale || 1;
 
     for (let i = 0; i < list.length; i++) {
       const ann = list[i];
+      if (!isMarkerVisible(ann)) continue;
+      const color = resolveMarkerColor(ann);
       const isSelected = opts.selectedId != null && ann.id === opts.selectedId;
       const isHovered = opts.hoveredId != null && ann.id === opts.hoveredId;
 
       if (isHovered || isSelected) {
+        targetCtx.save();
         targetCtx.beginPath();
         targetCtx.arc(ann.x, ann.y, r + lw * 0.5 + 3 * invScale, 0, Math.PI * 2);
-        targetCtx.lineWidth = Math.max(1.5 * invScale, lw * 0.55);
+        targetCtx.lineWidth = Math.max(1.6 * invScale, lw * 0.55);
+        targetCtx.globalAlpha = 0.95;
         targetCtx.strokeStyle = isHovered && opts.deleteHighlight
-          ? 'rgba(239, 68, 68, 0.92)'
+          ? 'rgba(239, 68, 68, 0.95)'
           : isSelected
             ? 'rgba(59, 130, 246, 0.95)'
-            : 'rgba(255, 255, 255, 0.85)';
+            : 'rgba(255, 255, 255, 0.9)';
         targetCtx.stroke();
+        targetCtx.restore();
       }
 
+      targetCtx.save();
+      targetCtx.globalAlpha = alpha;
       targetCtx.beginPath();
       targetCtx.arc(ann.x, ann.y, r, 0, Math.PI * 2);
       targetCtx.lineWidth = lw;
-      targetCtx.strokeStyle = ann.color;
-      targetCtx.globalAlpha = 1.0;
+      targetCtx.strokeStyle = color;
       targetCtx.stroke();
 
-      if (state.showLabels && i === lastIndices[ann.color]) {
-        const num = String(counters[ann.color]);
+      if (state.showLabels && i === lastIndices[ann.classId]) {
+        const num = String(counters[ann.classId]);
         targetCtx.font = `700 ${ts}px Inter, Arial, sans-serif`;
         targetCtx.textAlign = 'left';
         targetCtx.textBaseline = 'middle';
-        targetCtx.globalAlpha = 0.88;
+        targetCtx.globalAlpha = Math.min(1, alpha * 0.94);
         targetCtx.lineWidth = Math.max(2, ts * 0.16);
-        targetCtx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+        targetCtx.strokeStyle = 'rgba(0, 0, 0, 0.62)';
         targetCtx.strokeText(num, ann.x + r + 5, ann.y);
-        targetCtx.fillStyle = ann.color;
+        targetCtx.fillStyle = color;
         targetCtx.fillText(num, ann.x + r + 5, ann.y);
-        targetCtx.globalAlpha = 1.0;
       }
+      targetCtx.restore();
     }
   }
 
   // =========================================================================
-  // UI Rendering (File List, Color Palette, Stats Table, Status Bar)
+  // UI Rendering (Quick Pill Bar, File List, Stats, Class Manager)
   // =========================================================================
   function updateAllUI() {
     updateWorkspaceVisibility();
     updateFileListUI();
+    updateQuickClassBar();
     updateStatsUI();
+    renderClassManagerUI();
     updateHistoryButtons();
     updateZoomUI();
-    updateStatusPill();
+    updateCoordsPill();
     updateCursor();
+  }
+
+  function updateDynamicCountsUI() {
+    updateFileListUI();
+    updateQuickClassBar();
+    updateStatsUI();
+    syncClassManagerCounts();
+    updateCoordsPill();
   }
 
   function updateWorkspaceVisibility() {
@@ -718,21 +1047,28 @@
     const isMulti = state.files.length > 1;
 
     dom.emptyState.classList.toggle('hidden', hasFiles);
-    dom.statusPill.classList.toggle('hidden', !file);
+    dom.quickClassDock.classList.toggle('hidden', !file);
     dom.activeFileBadge.classList.toggle('hidden', !file);
     dom.clearAllFilesBtn.classList.toggle('hidden', !hasFiles);
-    dom.statsScopeSeg.classList.toggle('hidden', !isMulti);
-    dom.exportAllBtn.classList.toggle('hidden', !isMulti);
+    dom.fileListEmpty.classList.toggle('hidden', hasFiles);
 
-    dom.exportBtn.disabled = !file;
-    dom.topbarExportBtn.disabled = !file;
-    dom.exportAllBtn.disabled = !isMulti;
-    dom.exportCsvBtn.disabled = !hasFiles;
-    dom.topbarCsvBtn.disabled = !hasFiles;
+    dom.popFitBtn.disabled = !file;
+    dom.popClearMarkersBtn.disabled = !file;
+    dom.popExportBtn.disabled = !file;
+    dom.popExportAllBtn.disabled = !hasFiles;
+    dom.popExportCsvBtn.disabled = !hasFiles;
+    dom.statsExportCsvBtn.disabled = !hasFiles;
+    dom.statsExportJpgBtn.disabled = !file;
 
     if (file) {
       dom.activeFileName.textContent = file.originalName;
       dom.activeFileDim.textContent = `${file.width}×${file.height}`;
+    }
+
+    if (isMulti) {
+      dom.multiStatsTableContainer.classList.remove('hidden');
+    } else {
+      dom.multiStatsTableContainer.classList.add('hidden');
     }
   }
 
@@ -742,14 +1078,9 @@
     dom.zoomVal.textContent = `${pct}%`;
   }
 
-  function updateStatusPill() {
+  function updateCoordsPill() {
     const file = getActiveFile();
     if (!file) return;
-    const activePal = getPaletteItem(state.currentColor);
-    dom.statusColorDot.style.backgroundColor = state.currentColor;
-    dom.statusColorName.textContent = state.toolMode === 'delete'
-      ? '削除モード'
-      : (activePal ? activePal.tag : state.currentColor);
     dom.statusPointCount.textContent = `${file.annotations.length} 点`;
     if (interaction.cursorImagePos) {
       const ix = Math.round(interaction.cursorImagePos.x);
@@ -770,17 +1101,62 @@
       cls.add('cursor-grab');
     } else if (interaction.isDraggingMarker) {
       cls.add('cursor-move');
-    } else if (state.toolMode === 'delete') {
-      cls.add('cursor-delete');
     } else if (interaction.hoveredMarkerId != null) {
-      cls.add('cursor-move');
+      cls.add(interaction.shiftPressed ? 'cursor-delete' : 'cursor-move');
     }
   }
 
-  function updateFileListUI() {
-    dom.imageCount.textContent = String(state.files.length);
-    const frag = document.createDocumentFragment();
+  function updateQuickClassBar() {
+    const file = getActiveFile();
+    const counts = Object.create(null);
+    if (file) {
+      file.annotations.forEach((a) => {
+        counts[a.classId] = (counts[a.classId] || 0) + 1;
+      });
+    }
 
+    const frag = document.createDocumentFragment();
+    state.classes.forEach((cls, idx) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ta-quick-pill${cls.id === state.activeClassId ? ' active' : ''}${cls.visible === false ? ' is-hidden' : ''}`;
+      btn.title = `${cls.name}${idx < 9 ? ` (キー ${idx + 1})` : ''}${cls.visible === false ? ' [非表示]' : ''}`;
+
+      if (idx < 9) {
+        const keySpan = document.createElement('span');
+        keySpan.className = 'ta-quick-pill-key';
+        keySpan.textContent = String(idx + 1);
+        btn.appendChild(keySpan);
+      }
+
+      const dot = document.createElement('span');
+      dot.className = 'ta-quick-pill-dot';
+      dot.style.backgroundColor = cls.color;
+      btn.appendChild(dot);
+
+      const label = document.createElement('span');
+      label.textContent = cls.name;
+      btn.appendChild(label);
+
+      const countSpan = document.createElement('span');
+      countSpan.className = 'ta-quick-pill-count';
+      countSpan.textContent = String(counts[cls.id] || 0);
+      btn.appendChild(countSpan);
+
+      btn.addEventListener('click', () => selectClass(cls.id));
+      frag.appendChild(btn);
+    });
+
+    dom.quickClassPills.innerHTML = '';
+    dom.quickClassPills.appendChild(frag);
+  }
+
+  function updateFileListUI() {
+    const countStr = String(state.files.length);
+    dom.imageCount.textContent = countStr;
+    dom.tabImageCount.textContent = countStr;
+
+    const frag = document.createDocumentFragment();
     state.files.forEach((f) => {
       const item = document.createElement('div');
       item.className = `ta-file-item${f.id === state.activeFileId ? ' active' : ''}`;
@@ -801,7 +1177,7 @@
 
       const subEl = document.createElement('span');
       subEl.className = 'ta-file-sub';
-      subEl.textContent = `${f.width} × ${f.height}`;
+      subEl.textContent = `${f.width}×${f.height}`;
 
       meta.appendChild(nameEl);
       meta.appendChild(subEl);
@@ -816,7 +1192,7 @@
       removeBtn.className = 'ta-file-remove';
       removeBtn.title = 'リストから削除';
       removeBtn.setAttribute('aria-label', `${f.originalName} を削除`);
-      removeBtn.innerHTML = '&times;';
+      removeBtn.innerHTML = TRASH_X_SVG;
       removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         removeFile(f.id);
@@ -840,104 +1216,78 @@
     dom.fileListContainer.appendChild(frag);
   }
 
+  function renderStatBars(container, counts, total) {
+    const frag = document.createDocumentFragment();
+    state.classes.forEach((cls) => {
+      const c = counts[cls.id] || 0;
+      const pct = total > 0 ? Math.round((c / total) * 100) : 0;
+
+      const item = document.createElement('div');
+      item.className = 'ta-stat-bar-item';
+
+      const top = document.createElement('div');
+      top.className = 'ta-stat-bar-top';
+
+      const label = document.createElement('span');
+      label.className = 'ta-stat-bar-label';
+      const dot = document.createElement('span');
+      dot.className = 'ta-quick-pill-dot';
+      dot.style.backgroundColor = cls.color;
+      const nameSpan = document.createElement('span');
+      nameSpan.textContent = cls.name;
+      label.appendChild(dot);
+      label.appendChild(nameSpan);
+
+      const nums = document.createElement('span');
+      nums.className = 'ta-stat-bar-nums';
+      nums.innerHTML = `<strong>${c}</strong> (${pct}%)`;
+
+      top.appendChild(label);
+      top.appendChild(nums);
+
+      const track = document.createElement('div');
+      track.className = 'ta-stat-bar-track';
+      const fill = document.createElement('div');
+      fill.className = 'ta-stat-bar-fill';
+      fill.style.width = `${pct}%`;
+      fill.style.backgroundColor = cls.color;
+      track.appendChild(fill);
+
+      item.appendChild(top);
+      item.appendChild(track);
+      frag.appendChild(item);
+    });
+
+    container.innerHTML = '';
+    container.appendChild(frag);
+  }
+
   function updateStatsUI() {
     const activeFile = getActiveFile();
-    const useAllScope = state.files.length > 1 && state.statsScope === 'all';
+    const curCounts = Object.create(null);
+    let curTotal = 0;
 
-    let total = 0;
-    const colorCounts = Object.create(null);
-
-    if (useAllScope) {
-      state.files.forEach((f) => {
-        total += f.annotations.length;
-        f.annotations.forEach((a) => {
-          colorCounts[a.color] = (colorCounts[a.color] || 0) + 1;
-        });
-      });
-    } else if (activeFile) {
-      total = activeFile.annotations.length;
+    if (activeFile) {
+      curTotal = activeFile.annotations.length;
       activeFile.annotations.forEach((a) => {
-        colorCounts[a.color] = (colorCounts[a.color] || 0) + 1;
+        curCounts[a.classId] = (curCounts[a.classId] || 0) + 1;
       });
     }
 
-    dom.totalCountBadge.textContent = `合計 ${total}`;
-
-    const frag = document.createDocumentFragment();
-    state.palette.forEach((p, idx) => {
-      const count = colorCounts[p.color] || 0;
-      const percent = total > 0 ? Math.round((count / total) * 100) : 0;
-
-      const row = document.createElement('div');
-      row.className = `ta-color-row${p.color === state.currentColor ? ' active' : ''}`;
-      row.dataset.color = p.color;
-
-      if (idx < 9) {
-        const kbd = document.createElement('kbd');
-        kbd.className = 't3-kbd';
-        kbd.textContent = String(idx + 1);
-        kbd.title = `キー ${idx + 1} で選択`;
-        row.appendChild(kbd);
-      }
-
-      const swatch = document.createElement('span');
-      swatch.className = 'ta-color-swatch';
-      swatch.style.backgroundColor = p.color;
-      row.appendChild(swatch);
-
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'ta-tag-input';
-      input.value = p.tag;
-      input.placeholder = 'クラス名';
-      input.setAttribute('aria-label', 'クラス名');
-      input.addEventListener('click', (e) => e.stopPropagation());
-      input.addEventListener('input', (e) => {
-        p.tag = e.target.value;
-        saveSettings();
-        updateStatusPill();
-        if (state.files.length > 1) renderStatsBreakdownTable();
+    const allCounts = Object.create(null);
+    let allTotal = 0;
+    state.files.forEach((f) => {
+      allTotal += f.annotations.length;
+      f.annotations.forEach((a) => {
+        allCounts[a.classId] = (allCounts[a.classId] || 0) + 1;
       });
-      row.appendChild(input);
-
-      const vals = document.createElement('div');
-      vals.className = 'ta-stat-values';
-
-      const countSpan = document.createElement('span');
-      countSpan.className = 'ta-stat-count';
-      countSpan.textContent = String(count);
-
-      const pctSpan = document.createElement('span');
-      pctSpan.className = 'ta-stat-percent';
-      pctSpan.textContent = `${percent}%`;
-
-      vals.appendChild(countSpan);
-      vals.appendChild(pctSpan);
-
-      if (!p.isDefault && state.palette.length > 1) {
-        const delBtn = document.createElement('button');
-        delBtn.type = 'button';
-        delBtn.className = 'ta-delete-color-btn';
-        delBtn.title = 'このカラークラスを削除';
-        delBtn.innerHTML = '&times;';
-        delBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          deletePaletteColor(p.color);
-        });
-        vals.appendChild(delBtn);
-      }
-
-      row.appendChild(vals);
-
-      row.addEventListener('click', () => {
-        selectColor(p.color);
-      });
-
-      frag.appendChild(row);
     });
 
-    dom.statsContainer.innerHTML = '';
-    dom.statsContainer.appendChild(frag);
+    dom.statsCurrentTotal.textContent = `合計 ${curTotal}`;
+    dom.statsAllTotal.textContent = `合計 ${allTotal}`;
+
+    renderStatBars(dom.statsCurrentContainer, curCounts, curTotal);
+    renderStatBars(dom.statsAllContainer, allCounts, allTotal);
 
     if (state.files.length > 1) {
       dom.multiStatsTableContainer.classList.remove('hidden');
@@ -945,36 +1295,6 @@
     } else {
       dom.multiStatsTableContainer.classList.add('hidden');
     }
-
-    updateStatusPill();
-  }
-
-  function selectColor(color) {
-    state.currentColor = color;
-    if (state.toolMode === 'delete') {
-      setToolMode('annotate');
-    }
-    updateStatsUI();
-  }
-
-  function deletePaletteColor(color) {
-    if (state.palette.length <= 1) return;
-    state.palette = state.palette.filter((p) => p.color !== color);
-    state.files.forEach((f) => {
-      if (f.annotations.some((a) => a.color === color)) {
-        pushHistory(f);
-        f.annotations = f.annotations.filter((a) => a.color !== color);
-        if (f.selectedId != null && !f.annotations.some((a) => a.id === f.selectedId)) {
-          f.selectedId = null;
-        }
-      }
-    });
-    if (state.currentColor === color) {
-      state.currentColor = state.palette[0].color;
-    }
-    saveSettings();
-    updateAllUI();
-    scheduleRender();
   }
 
   function renderStatsBreakdownTable() {
@@ -989,15 +1309,15 @@
     thFile.style.textAlign = 'left';
     headTr.appendChild(thFile);
 
-    state.palette.forEach((p) => {
+    state.classes.forEach((cls) => {
       const th = document.createElement('th');
       th.style.textAlign = 'right';
-      th.title = p.tag;
+      th.title = cls.name;
       const dot = document.createElement('span');
       dot.className = 'ta-table-dot';
-      dot.style.backgroundColor = p.color;
+      dot.style.backgroundColor = cls.color;
       th.appendChild(dot);
-      th.appendChild(document.createTextNode(p.tag.length > 6 ? p.tag.slice(0, 6) : p.tag));
+      th.appendChild(document.createTextNode(cls.name.length > 6 ? cls.name.slice(0, 6) : cls.name));
       headTr.appendChild(th);
     });
 
@@ -1013,8 +1333,8 @@
     state.files.forEach((f) => {
       const counts = Object.create(null);
       f.annotations.forEach((a) => {
-        counts[a.color] = (counts[a.color] || 0) + 1;
-        overallCounts[a.color] = (overallCounts[a.color] || 0) + 1;
+        counts[a.classId] = (counts[a.classId] || 0) + 1;
+        overallCounts[a.classId] = (overallCounts[a.classId] || 0) + 1;
       });
       totalAll += f.annotations.length;
 
@@ -1022,14 +1342,14 @@
       const tdName = document.createElement('td');
       tdName.textContent = f.name;
       tdName.title = f.originalName;
-      tdName.style.maxWidth = '110px';
+      tdName.style.maxWidth = '104px';
       tdName.style.overflow = 'hidden';
       tdName.style.textOverflow = 'ellipsis';
       tr.appendChild(tdName);
 
-      state.palette.forEach((p) => {
+      state.classes.forEach((cls) => {
         const td = document.createElement('td');
-        const c = counts[p.color] || 0;
+        const c = counts[cls.id] || 0;
         td.textContent = String(c);
         td.style.textAlign = 'right';
         if (c === 0) td.style.color = 'var(--t3-text-muted)';
@@ -1044,16 +1364,15 @@
       tbody.appendChild(tr);
     });
 
-    // Summary row
     const sumTr = document.createElement('tr');
     sumTr.className = 'ta-total-row';
     const tdSumLabel = document.createElement('td');
     tdSumLabel.textContent = '合計';
     sumTr.appendChild(tdSumLabel);
 
-    state.palette.forEach((p) => {
+    state.classes.forEach((cls) => {
       const td = document.createElement('td');
-      td.textContent = String(overallCounts[p.color] || 0);
+      td.textContent = String(overallCounts[cls.id] || 0);
       td.style.textAlign = 'right';
       sumTr.appendChild(td);
     });
@@ -1065,17 +1384,338 @@
     tbody.appendChild(sumTr);
   }
 
-  function setToolMode(mode) {
-    state.toolMode = mode === 'delete' ? 'delete' : 'annotate';
-    dom.modeAnnotateBtn.classList.toggle('active', state.toolMode === 'annotate');
-    dom.modeDeleteBtn.classList.toggle('active', state.toolMode === 'delete');
-    updateStatusPill();
-    updateCursor();
+  // =========================================================================
+  // Color Class Manager (Tab 3 — Live Color, Label, Visibility, Add/Delete)
+  // =========================================================================
+  function getPerClassCountsForActiveFile() {
+    const counts = Object.create(null);
+    const active = getActiveFile();
+    if (active) {
+      active.annotations.forEach((a) => {
+        counts[a.classId] = (counts[a.classId] || 0) + 1;
+      });
+    }
+    return counts;
+  }
+
+  function syncClassManagerCounts() {
+    const counts = getPerClassCountsForActiveFile();
+    dom.classListContainer.querySelectorAll('.ta-class-item').forEach((row) => {
+      const cid = row.dataset.classId;
+      const countEl = row.querySelector('.ta-class-count');
+      if (countEl) countEl.textContent = String(counts[cid] || 0);
+    });
+  }
+
+  function updateClassColor(classId, newHex, rerenderManager = false) {
+    const cls = getClassById(classId);
+    if (!cls || !/^#[0-9a-f]{6}$/i.test(newHex)) return;
+    const normalized = newHex.toLowerCase();
+    cls.color = normalized;
+
+    // Immediately recolor all existing markers of this class across all images
+    state.files.forEach((f) => {
+      f.annotations.forEach((a) => {
+        if (a.classId === classId) a.color = normalized;
+      });
+    });
+
+    // Update swatch background in-place if not doing full re-render
+    if (!rerenderManager) {
+      const row = dom.classListContainer.querySelector(`.ta-class-item[data-class-id="${classId}"]`);
+      if (row) {
+        const swatch = row.querySelector('.ta-swatch-btn');
+        if (swatch) swatch.style.backgroundColor = normalized;
+        const colorInput = row.querySelector('input[type="color"]');
+        if (colorInput && colorInput.value.toLowerCase() !== normalized) {
+          colorInput.value = normalized;
+        }
+        row.querySelectorAll('.ta-preset-dot').forEach((dot) => {
+          dot.classList.toggle('selected', dot.dataset.color === normalized);
+        });
+      }
+    } else {
+      renderClassManagerUI();
+    }
+
+    savePrefs();
+    updateQuickClassBar();
+    updateStatsUI();
     scheduleRender();
+    scheduleSessionSave();
+  }
+
+  function selectClass(classId) {
+    if (!getClassById(classId)) return;
+    state.activeClassId = classId;
+    savePrefs();
+    updateQuickClassBar();
+    dom.classListContainer.querySelectorAll('.ta-class-item').forEach((row) => {
+      row.classList.toggle('active', row.dataset.classId === classId);
+    });
+  }
+
+  function toggleClassVisibility(classId) {
+    const cls = getClassById(classId);
+    if (!cls) return;
+    cls.visible = cls.visible === false;
+    savePrefs();
+    renderClassManagerUI();
+    updateQuickClassBar();
+    scheduleRender();
+    scheduleSessionSave();
+  }
+
+  function deleteClass(classId) {
+    if (state.classes.length <= 1) {
+      notify('最低1つのクラスが必要です', 'warn');
+      return;
+    }
+    const cls = getClassById(classId);
+    if (!cls) return;
+
+    let markerCount = 0;
+    state.files.forEach((f) => {
+      f.annotations.forEach((a) => {
+        if (a.classId === classId) markerCount++;
+      });
+    });
+
+    if (markerCount > 0) {
+      const ok = window.confirm(
+        `クラス「${cls.name}」には全画像で ${markerCount} 件のマーカーがあります。クラスと該当マーカーを削除しますか？（各画像は Ctrl+Z で元に戻せます）`
+      );
+      if (!ok) return;
+    }
+
+    state.classes = state.classes.filter((c) => c.id !== classId);
+    if (state.expandedPresetClassId === classId) {
+      state.expandedPresetClassId = null;
+    }
+
+    state.files.forEach((f) => {
+      if (f.annotations.some((a) => a.classId === classId)) {
+        pushHistory(f);
+        f.annotations = f.annotations.filter((a) => a.classId !== classId);
+        if (f.selectedId != null && !f.annotations.some((a) => a.id === f.selectedId)) {
+          f.selectedId = null;
+        }
+      }
+    });
+
+    if (state.activeClassId === classId) {
+      state.activeClassId = state.classes[0].id;
+    }
+
+    savePrefs();
+    updateAllUI();
+    scheduleRender();
+    scheduleSessionSave();
+    notify(`クラス「${cls.name}」を削除しました`, 'info');
+  }
+
+  function resetDefaultClasses() {
+    const defaultIds = new Set(DEFAULT_CLASSES.map((c) => c.id));
+    let customMarkers = 0;
+    state.files.forEach((f) => {
+      f.annotations.forEach((a) => {
+        if (!defaultIds.has(a.classId)) customMarkers++;
+      });
+    });
+
+    if (customMarkers > 0) {
+      const ok = window.confirm(
+        `カスタムクラスのマーカーが ${customMarkers} 件あります。既定の5クラスに戻すとカスタムクラスのマーカーは削除されます。続行しますか？`
+      );
+      if (!ok) return;
+      state.files.forEach((f) => {
+        if (f.annotations.some((a) => !defaultIds.has(a.classId))) {
+          pushHistory(f);
+          f.annotations = f.annotations.filter((a) => defaultIds.has(a.classId));
+        }
+      });
+    }
+
+    state.classes = DEFAULT_CLASSES.map((c) => ({ ...c }));
+    state.activeClassId = state.classes[0].id;
+    state.expandedPresetClassId = null;
+    state.nextClassSeq = 6;
+
+    // Sync marker fallback colors with reset defaults
+    state.files.forEach((f) => {
+      f.annotations.forEach((a) => {
+        const cls = getClassById(a.classId);
+        if (cls) a.color = cls.color;
+      });
+    });
+
+    savePrefs();
+    updateAllUI();
+    scheduleRender();
+    scheduleSessionSave();
+    notify('カラークラスを既定色に戻しました', 'success');
+  }
+
+  function renderClassManagerUI() {
+    dom.classCountBadge.textContent = `${state.classes.length} / ${MAX_CLASSES}`;
+    dom.confirmAddColorBtn.disabled = state.classes.length >= MAX_CLASSES;
+
+    const counts = getPerClassCountsForActiveFile();
+    const frag = document.createDocumentFragment();
+
+    state.classes.forEach((cls, idx) => {
+      const item = document.createElement('div');
+      item.className = `ta-class-item${cls.id === state.activeClassId ? ' active' : ''}${cls.visible === false ? ' is-hidden' : ''}`;
+      item.dataset.classId = cls.id;
+
+      const row = document.createElement('div');
+      row.className = 'ta-class-row-main';
+
+      if (idx < 9) {
+        const kbd = document.createElement('kbd');
+        kbd.className = 't3-kbd';
+        kbd.textContent = String(idx + 1);
+        kbd.title = `キー ${idx + 1} で選択`;
+        row.appendChild(kbd);
+      }
+
+      // Live native color picker swatch
+      const swatchLabel = document.createElement('label');
+      swatchLabel.className = 'ta-swatch-btn';
+      swatchLabel.style.backgroundColor = cls.color;
+      swatchLabel.title = 'クリックして色を変更';
+      swatchLabel.addEventListener('click', (e) => e.stopPropagation());
+
+      const colorInput = document.createElement('input');
+      colorInput.type = 'color';
+      colorInput.value = cls.color;
+      colorInput.setAttribute('aria-label', `${cls.name} の色を変更`);
+      colorInput.addEventListener('input', (e) => {
+        updateClassColor(cls.id, e.target.value, false);
+      });
+      swatchLabel.appendChild(colorInput);
+      row.appendChild(swatchLabel);
+
+      // Inline editable label
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'ta-tag-input';
+      nameInput.value = cls.name;
+      nameInput.maxLength = 32;
+      nameInput.placeholder = 'クラス名';
+      nameInput.setAttribute('aria-label', 'クラス名');
+      nameInput.addEventListener('click', (e) => e.stopPropagation());
+      nameInput.addEventListener('input', (e) => {
+        cls.name = e.target.value || `クラス ${idx + 1}`;
+        savePrefs();
+        updateQuickClassBar();
+        updateStatsUI();
+        scheduleSessionSave();
+      });
+      row.appendChild(nameInput);
+
+      // Current image count
+      const countSpan = document.createElement('span');
+      countSpan.className = 'ta-class-count';
+      countSpan.textContent = String(counts[cls.id] || 0);
+      row.appendChild(countSpan);
+
+      // Quick preset palette toggle
+      const presetBtn = document.createElement('button');
+      presetBtn.type = 'button';
+      presetBtn.className = `ta-mini-icon-btn${state.expandedPresetClassId === cls.id ? ' active' : ''}`;
+      presetBtn.title = 'プリセット色から選択';
+      presetBtn.setAttribute('aria-label', 'プリセット色から選択');
+      presetBtn.innerHTML = PALETTE_SVG;
+      presetBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        state.expandedPresetClassId = state.expandedPresetClassId === cls.id ? null : cls.id;
+        renderClassManagerUI();
+      });
+      row.appendChild(presetBtn);
+
+      // Visibility toggle (eye icon)
+      const visBtn = document.createElement('button');
+      visBtn.type = 'button';
+      visBtn.className = 'ta-mini-icon-btn';
+      visBtn.title = cls.visible === false ? 'マーカーを表示' : 'マーカーを非表示';
+      visBtn.setAttribute('aria-label', cls.visible === false ? 'マーカーを表示' : 'マーカーを非表示');
+      visBtn.innerHTML = cls.visible === false ? EYE_OFF_SVG : EYE_ON_SVG;
+      visBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        toggleClassVisibility(cls.id);
+      });
+      row.appendChild(visBtn);
+
+      // Delete class button (enabled whenever > 1 class exists)
+      const delBtn = document.createElement('button');
+      delBtn.type = 'button';
+      delBtn.className = 'ta-mini-icon-btn danger';
+      delBtn.title = 'クラスを削除';
+      delBtn.setAttribute('aria-label', `${cls.name} を削除`);
+      delBtn.disabled = state.classes.length <= 1;
+      delBtn.innerHTML = TRASH_X_SVG;
+      delBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        deleteClass(cls.id);
+      });
+      row.appendChild(delBtn);
+
+      item.appendChild(row);
+
+      // Expandable quick preset swatches strip
+      if (state.expandedPresetClassId === cls.id) {
+        const swatchBar = document.createElement('div');
+        swatchBar.className = 'ta-preset-swatches';
+        swatchBar.addEventListener('click', (e) => e.stopPropagation());
+        PRESET_SWATCHES.forEach((hex) => {
+          const dot = document.createElement('button');
+          dot.type = 'button';
+          dot.className = `ta-preset-dot${cls.color.toLowerCase() === hex ? ' selected' : ''}`;
+          dot.dataset.color = hex;
+          dot.style.backgroundColor = hex;
+          dot.title = hex.toUpperCase();
+          dot.setAttribute('aria-label', `色を ${hex} に設定`);
+          dot.addEventListener('click', () => {
+            updateClassColor(cls.id, hex, false);
+          });
+          swatchBar.appendChild(dot);
+        });
+        item.appendChild(swatchBar);
+      }
+
+      item.addEventListener('click', () => selectClass(cls.id));
+      frag.appendChild(item);
+    });
+
+    dom.classListContainer.innerHTML = '';
+    dom.classListContainer.appendChild(frag);
+  }
+
+  function initNewClassPresetSwatches() {
+    const frag = document.createDocumentFragment();
+    PRESET_SWATCHES.forEach((hex) => {
+      const dot = document.createElement('button');
+      dot.type = 'button';
+      dot.className = `ta-preset-dot${dom.newColorPicker.value.toLowerCase() === hex ? ' selected' : ''}`;
+      dot.dataset.color = hex;
+      dot.style.backgroundColor = hex;
+      dot.title = hex.toUpperCase();
+      dot.setAttribute('aria-label', `新規クラス色を ${hex} に設定`);
+      dot.addEventListener('click', () => {
+        dom.newColorPicker.value = hex;
+        dom.newClassPresets.querySelectorAll('.ta-preset-dot').forEach((d) => {
+          d.classList.toggle('selected', d.dataset.color === hex);
+        });
+      });
+      frag.appendChild(dot);
+    });
+    dom.newClassPresets.innerHTML = '';
+    dom.newClassPresets.appendChild(frag);
   }
 
   // =========================================================================
-  // Export (High-Quality JPEG, Stats Log .txt, UTF-8 BOM CSV)
+  // Export (Configurable Quality JPEG, Batch JPEG, UTF-8 BOM CSV)
   // =========================================================================
   function triggerBlobDownload(blob, filename) {
     const url = URL.createObjectURL(blob);
@@ -1088,49 +1728,53 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
-  function exportImageAndLog(file) {
-    return new Promise((resolve) => {
-      const anns = file.annotations;
-      const total = anns.length;
-      const colorCounts = Object.create(null);
-      anns.forEach((a) => {
-        colorCounts[a.color] = (colorCounts[a.color] || 0) + 1;
+  async function exportSingleFileJpeg(file) {
+    const bitmap = await ensureFileBitmap(file);
+    if (!bitmap) return;
+
+    const visibleAnns = file.annotations.filter((a) => isMarkerVisible(a));
+    const total = visibleAnns.length;
+    const counts = Object.create(null);
+    visibleAnns.forEach((a) => {
+      counts[a.classId] = (counts[a.classId] || 0) + 1;
+    });
+    const activeClasses = state.classes.filter((c) => c.visible !== false && (counts[c.id] || 0) > 0);
+
+    const expCanvas = document.createElement('canvas');
+    expCanvas.width = file.width;
+    const footerPadding = Math.round(state.textSize * 2.5);
+    const includeFooter = state.exportWithSummary && activeClasses.length > 0;
+    expCanvas.height = file.height + (includeFooter ? footerPadding : 0);
+
+    const expCtx = expCanvas.getContext('2d');
+    expCtx.fillStyle = '#ffffff';
+    expCtx.fillRect(0, 0, expCanvas.width, expCanvas.height);
+    expCtx.drawImage(bitmap, 0, 0);
+
+    drawAnnotations(expCtx, visibleAnns, { invScale: 1 });
+
+    if (includeFooter) {
+      expCtx.fillStyle = '#111114';
+      expCtx.fillRect(0, file.height, expCanvas.width, footerPadding);
+
+      let summaryX = 20;
+      const summaryY = file.height + footerPadding / 2;
+      expCtx.textAlign = 'left';
+      expCtx.textBaseline = 'middle';
+      expCtx.font = `700 ${state.textSize}px Inter, Arial, sans-serif`;
+
+      activeClasses.forEach((cls) => {
+        const count = counts[cls.id];
+        const percent = Math.round((count / total) * 100);
+        expCtx.fillStyle = cls.color;
+        const text = `${cls.name}: ${count} (${percent}%)`;
+        expCtx.fillText(text, summaryX, summaryY);
+        summaryX += expCtx.measureText(`${text}   `).width;
       });
-      const activePalette = state.palette.filter((p) => (colorCounts[p.color] || 0) > 0);
+    }
 
-      const expCanvas = document.createElement('canvas');
-      expCanvas.width = file.width;
-      const footerPadding = Math.round(state.textSize * 2.5);
-      const includeFooter = state.exportWithSummary && activePalette.length > 0;
-      expCanvas.height = file.height + (includeFooter ? footerPadding : 0);
-
-      const expCtx = expCanvas.getContext('2d');
-      expCtx.fillStyle = '#ffffff';
-      expCtx.fillRect(0, 0, expCanvas.width, expCanvas.height);
-      expCtx.drawImage(file.bitmap, 0, 0);
-
-      drawAnnotations(expCtx, anns, { invScale: 1 });
-
-      if (includeFooter) {
-        expCtx.fillStyle = '#111114';
-        expCtx.fillRect(0, file.height, expCanvas.width, footerPadding);
-
-        let summaryX = 20;
-        const summaryY = file.height + footerPadding / 2;
-        expCtx.textAlign = 'left';
-        expCtx.textBaseline = 'middle';
-        expCtx.font = `700 ${state.textSize}px Inter, Arial, sans-serif`;
-
-        activePalette.forEach((p) => {
-          const count = colorCounts[p.color];
-          const percent = Math.round((count / total) * 100);
-          expCtx.fillStyle = p.color;
-          const text = `${p.tag}: ${count} (${percent}%)`;
-          expCtx.fillText(text, summaryX, summaryY);
-          summaryX += expCtx.measureText(`${text}   `).width;
-        });
-      }
-
+    const quality = clamp(state.jpegQuality / 100, 0.5, 1.0);
+    await new Promise((resolve) => {
       expCanvas.toBlob(
         (blob) => {
           if (blob) {
@@ -1138,25 +1782,10 @@
           }
           expCanvas.width = 0;
           expCanvas.height = 0;
-
-          if (state.exportWithLog) {
-            let logText = `ファイル名: ${file.originalName}\n出力日時: ${new Date().toLocaleString('ja-JP')}\n合計: ${total}\n\n`;
-            activePalette.forEach((p) => {
-              const count = colorCounts[p.color];
-              const percent = Math.round((count / total) * 100);
-              logText += `${p.tag}: ${count} (${percent}%)\n`;
-            });
-            const logBlob = new Blob([logText], { type: 'text/plain;charset=utf-8' });
-            setTimeout(() => {
-              triggerBlobDownload(logBlob, `${file.name}_stats.txt`);
-              resolve();
-            }, 120);
-          } else {
-            resolve();
-          }
+          resolve();
         },
         'image/jpeg',
-        0.95
+        quality
       );
     });
   }
@@ -1167,7 +1796,7 @@
       notify('先に画像を読み込んでください', 'warn');
       return;
     }
-    await exportImageAndLog(file);
+    await exportSingleFileJpeg(file);
     notify(`「${file.name}_annotated.jpg」を書き出しました`, 'success');
   }
 
@@ -1176,18 +1805,18 @@
       notify('画像が読み込まれていません', 'warn');
       return;
     }
-    dom.exportAllBtn.disabled = true;
+    dom.popExportAllBtn.disabled = true;
     notify(`${state.files.length} 件のJPEGを一括書き出し中...`, 'info');
     try {
       for (let i = 0; i < state.files.length; i++) {
-        await exportImageAndLog(state.files[i]);
+        await exportSingleFileJpeg(state.files[i]);
         if (i < state.files.length - 1) {
-          await new Promise((r) => setTimeout(r, 380));
+          await new Promise((r) => setTimeout(r, 320));
         }
       }
       notify(`${state.files.length} 件のJPEGを書き出しました`, 'success');
     } finally {
-      dom.exportAllBtn.disabled = state.files.length <= 1;
+      dom.popExportAllBtn.disabled = state.files.length === 0;
     }
   }
 
@@ -1198,9 +1827,9 @@
     }
 
     const headers = ['ファイル名'];
-    state.palette.forEach((p) => {
-      headers.push(`${p.tag} (件数)`);
-      headers.push(`${p.tag} (%)`);
+    state.classes.forEach((cls) => {
+      headers.push(`${cls.name} (件数)`);
+      headers.push(`${cls.name} (%)`);
     });
     headers.push('合計');
 
@@ -1212,15 +1841,15 @@
     state.files.forEach((f) => {
       const counts = Object.create(null);
       f.annotations.forEach((a) => {
-        counts[a.color] = (counts[a.color] || 0) + 1;
-        overallCounts[a.color] = (overallCounts[a.color] || 0) + 1;
+        counts[a.classId] = (counts[a.classId] || 0) + 1;
+        overallCounts[a.classId] = (overallCounts[a.classId] || 0) + 1;
       });
       const fileTotal = f.annotations.length;
       totalAll += fileTotal;
 
       const row = [escapeCsvCell(f.originalName)];
-      state.palette.forEach((p) => {
-        const c = counts[p.color] || 0;
+      state.classes.forEach((cls) => {
+        const c = counts[cls.id] || 0;
         const pct = fileTotal > 0 ? Math.round((c / fileTotal) * 100) : 0;
         row.push(String(c));
         row.push(`${pct}%`);
@@ -1231,8 +1860,8 @@
 
     if (state.files.length > 1) {
       const sumRow = [escapeCsvCell('合計')];
-      state.palette.forEach((p) => {
-        const c = overallCounts[p.color] || 0;
+      state.classes.forEach((cls) => {
+        const c = overallCounts[cls.id] || 0;
         const pct = totalAll > 0 ? Math.round((c / totalAll) * 100) : 0;
         sumRow.push(String(c));
         sumRow.push(`${pct}%`);
@@ -1255,25 +1884,38 @@
   }
 
   // =========================================================================
-  // Canvas Pointer Events
+  // Canvas Pointer Events (Place, Smooth Drag, Right/Shift-Click Delete, Pan)
   // =========================================================================
-  dom.canvas.addEventListener('mousedown', (e) => {
+  function deleteSpecificMarker(file, marker) {
+    if (!file || !marker) return;
+    pushHistory(file);
+    file.annotations = file.annotations.filter((a) => a.id !== marker.id);
+    if (file.selectedId === marker.id) file.selectedId = null;
+    if (interaction.hoveredMarkerId === marker.id) interaction.hoveredMarkerId = null;
+    updateDynamicCountsUI();
+    updateCursor();
+    scheduleRender();
+  }
+
+  dom.canvas.addEventListener('pointerdown', (e) => {
     const file = getActiveFile();
     if (!file) return;
 
-    // Middle-click OR Space+Left OR Shift+Left => Pan
-    if (e.button === 1 || (e.button === 0 && (interaction.spacePressed || e.shiftKey))) {
+    // Middle-click OR Space+Left => Pan
+    if (e.button === 1 || (e.button === 0 && interaction.spacePressed)) {
       e.preventDefault();
       interaction.isPanning = true;
+      interaction.panPointerId = e.pointerId;
       interaction.panStartClientX = e.clientX;
       interaction.panStartClientY = e.clientY;
       interaction.panOriginX = file.view.panX;
       interaction.panOriginY = file.view.panY;
+      try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
       updateCursor();
       return;
     }
 
-    // Right-button: defer between click (delete) and drag (pan)
+    // Right-button: click to delete marker, drag to pan
     if (e.button === 2) {
       e.preventDefault();
       interaction.rightDown = true;
@@ -1282,72 +1924,73 @@
       interaction.rightStartY = e.clientY;
       interaction.panOriginX = file.view.panX;
       interaction.panOriginY = file.view.panY;
+      try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
       return;
     }
 
-    // Left-button: Annotate / Move / Delete
+    // Left-button: Shift+click deletes marker, drag existing marker, or place new marker
     if (e.button === 0) {
       const pos = screenToImage(e.clientX, e.clientY);
       if (!pos) return;
       const hit = findHitMarker(file, pos);
 
-      if (state.toolMode === 'delete') {
+      if (e.shiftKey) {
         if (hit) {
-          pushHistory(file);
-          file.annotations = file.annotations.filter((a) => a.id !== hit.id);
-          if (file.selectedId === hit.id) file.selectedId = null;
-          interaction.hoveredMarkerId = null;
-          updateStatsUI();
-          updateFileListUI();
-          scheduleRender();
+          e.preventDefault();
+          deleteSpecificMarker(file, hit);
         }
         return;
       }
 
       if (hit) {
         const snapshot = cloneAnnotations(file.annotations);
-        let colorChanged = false;
-        if (hit.color !== state.currentColor) {
-          hit.color = state.currentColor;
-          file.annotations = file.annotations.filter((a) => a.id !== hit.id);
-          file.annotations.push(hit);
-          colorChanged = true;
-        }
         file.selectedId = hit.id;
         interaction.isDraggingMarker = true;
+        interaction.dragPointerId = e.pointerId;
         interaction.draggedMarker = hit;
         interaction.dragSnapshot = snapshot;
-        interaction.dragDirty = colorChanged;
-        if (colorChanged) {
-          updateStatsUI();
-          updateFileListUI();
-        }
+        interaction.dragDirty = false;
+        interaction.dragStartImgX = hit.x;
+        interaction.dragStartImgY = hit.y;
+        try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
         updateCursor();
         scheduleRender();
       } else {
-        // Place new marker (ignore clicks far outside image? Allow slightly outside or inside image bounds)
+        const activeCls = getActiveClass();
+        if (!activeCls) return;
+        if (activeCls.visible === false) {
+          activeCls.visible = true;
+          savePrefs();
+          renderClassManagerUI();
+          notify(`非表示だった「${activeCls.name}」を表示に戻しました`, 'info', 1800);
+        }
+
         const snapshot = cloneAnnotations(file.annotations);
         const newMarker = {
           id: state.nextAnnSeq++,
           x: pos.x,
           y: pos.y,
-          color: state.currentColor
+          classId: activeCls.id,
+          color: activeCls.color
         };
         file.annotations.push(newMarker);
         file.selectedId = newMarker.id;
         interaction.isDraggingMarker = true;
+        interaction.dragPointerId = e.pointerId;
         interaction.draggedMarker = newMarker;
         interaction.dragSnapshot = snapshot;
         interaction.dragDirty = true;
-        updateStatsUI();
-        updateFileListUI();
+        interaction.dragStartImgX = pos.x;
+        interaction.dragStartImgY = pos.y;
+        try { dom.canvas.setPointerCapture(e.pointerId); } catch (_) {}
+        updateDynamicCountsUI();
         updateCursor();
         scheduleRender();
       }
     }
   });
 
-  window.addEventListener('mousemove', (e) => {
+  dom.canvas.addEventListener('pointermove', (e) => {
     const file = getActiveFile();
     if (!file) return;
 
@@ -1377,31 +2020,32 @@
     }
 
     const pos = screenToImage(e.clientX, e.clientY);
-    if (interaction.isDraggingMarker && interaction.draggedMarker && pos) {
+    if (!pos) return;
+
+    if (interaction.isDraggingMarker && interaction.draggedMarker) {
       interaction.draggedMarker.x = pos.x;
       interaction.draggedMarker.y = pos.y;
-      interaction.dragDirty = true;
+      if (Math.hypot(pos.x - interaction.dragStartImgX, pos.y - interaction.dragStartImgY) > 0.25) {
+        interaction.dragDirty = true;
+      }
       interaction.cursorImagePos = pos;
-      updateStatusPill();
+      updateCoordsPill();
       scheduleRender();
       return;
     }
 
-    // Hover feedback only when pointer is over the canvas
-    if (e.target === dom.canvas && pos) {
-      interaction.cursorImagePos = pos;
-      const hit = findHitMarker(file, pos);
-      const nextHoverId = hit ? hit.id : null;
-      if (nextHoverId !== interaction.hoveredMarkerId) {
-        interaction.hoveredMarkerId = nextHoverId;
-        updateCursor();
-        scheduleRender();
-      }
-      updateStatusPill();
+    interaction.cursorImagePos = pos;
+    const hit = findHitMarker(file, pos);
+    const nextHoverId = hit ? hit.id : null;
+    if (nextHoverId !== interaction.hoveredMarkerId) {
+      interaction.hoveredMarkerId = nextHoverId;
+      updateCursor();
+      scheduleRender();
     }
+    updateCoordsPill();
   });
 
-  window.addEventListener('mouseup', (e) => {
+  function handlePointerEnd(e) {
     const file = getActiveFile();
 
     if (interaction.rightDown) {
@@ -1409,26 +2053,21 @@
       interaction.rightDown = false;
       interaction.rightMoved = false;
       interaction.isPanning = false;
+      try { dom.canvas.releasePointerCapture(e.pointerId); } catch (_) {}
       updateCursor();
 
       if (wasClick && file && e.button === 2) {
         const pos = screenToImage(e.clientX, e.clientY);
         const hit = findHitMarker(file, pos);
-        if (hit) {
-          pushHistory(file);
-          file.annotations = file.annotations.filter((a) => a.id !== hit.id);
-          if (file.selectedId === hit.id) file.selectedId = null;
-          interaction.hoveredMarkerId = null;
-          updateStatsUI();
-          updateFileListUI();
-          scheduleRender();
-        }
+        if (hit) deleteSpecificMarker(file, hit);
       }
       return;
     }
 
     if (interaction.isPanning) {
       interaction.isPanning = false;
+      interaction.panPointerId = null;
+      try { dom.canvas.releasePointerCapture(e.pointerId); } catch (_) {}
       updateCursor();
     }
 
@@ -1437,21 +2076,26 @@
         pushHistory(file, interaction.dragSnapshot);
       }
       interaction.isDraggingMarker = false;
+      interaction.dragPointerId = null;
       interaction.draggedMarker = null;
       interaction.dragSnapshot = null;
       interaction.dragDirty = false;
+      try { dom.canvas.releasePointerCapture(e.pointerId); } catch (_) {}
       updateCursor();
     }
-  });
+  }
 
-  dom.canvas.addEventListener('mouseleave', () => {
+  dom.canvas.addEventListener('pointerup', handlePointerEnd);
+  dom.canvas.addEventListener('pointercancel', handlePointerEnd);
+
+  dom.canvas.addEventListener('pointerleave', () => {
     if (!interaction.isDraggingMarker && !interaction.isPanning) {
       interaction.cursorImagePos = null;
       if (interaction.hoveredMarkerId !== null) {
         interaction.hoveredMarkerId = null;
         scheduleRender();
       }
-      updateStatusPill();
+      updateCoordsPill();
     }
   });
 
@@ -1482,6 +2126,14 @@
   }
 
   window.addEventListener('keydown', (e) => {
+    if (e.key === 'Shift') {
+      interaction.shiftPressed = true;
+      if (interaction.hoveredMarkerId != null) {
+        updateCursor();
+        scheduleRender();
+      }
+    }
+
     if (isEditableTarget(e.target)) return;
 
     const mod = e.ctrlKey || e.metaKey;
@@ -1507,12 +2159,12 @@
       return;
     }
 
-    // Number keys 1-9: switch active color class
+    // Number keys 1-9: switch active class
     if (!mod && !e.altKey && /^[1-9]$/.test(e.key)) {
       const idx = parseInt(e.key, 10) - 1;
-      if (idx < state.palette.length) {
+      if (idx < state.classes.length) {
         e.preventDefault();
-        selectColor(state.palette[idx].color);
+        selectClass(state.classes[idx].id);
       }
       return;
     }
@@ -1548,18 +2200,15 @@
       } else {
         file.annotations.pop();
       }
-      updateStatsUI();
-      updateFileListUI();
+      updateDynamicCountsUI();
       scheduleRender();
       return;
     }
 
-    // Escape: deselect or exit delete mode
+    // Escape: deselect marker
     if (e.key === 'Escape') {
       const file = getActiveFile();
-      if (state.toolMode === 'delete') {
-        setToolMode('annotate');
-      } else if (file && file.selectedId != null) {
+      if (file && file.selectedId != null) {
         file.selectedId = null;
         scheduleRender();
       }
@@ -1571,10 +2220,18 @@
       interaction.spacePressed = false;
       updateCursor();
     }
+    if (e.key === 'Shift') {
+      interaction.shiftPressed = false;
+      if (interaction.hoveredMarkerId != null) {
+        updateCursor();
+        scheduleRender();
+      }
+    }
   });
 
   window.addEventListener('blur', () => {
     interaction.spacePressed = false;
+    interaction.shiftPressed = false;
     interaction.isPanning = false;
     interaction.rightDown = false;
     interaction.isDraggingMarker = false;
@@ -1591,90 +2248,131 @@
   });
 
   dom.addFilesBtn.addEventListener('click', () => dom.fileInput.click());
+  dom.drawerAddFilesBtn.addEventListener('click', () => dom.fileInput.click());
   dom.emptyUploadBtn.addEventListener('click', () => dom.fileInput.click());
   dom.clearAllFilesBtn.addEventListener('click', clearAllFiles);
 
   dom.undoBtn.addEventListener('click', undo);
   dom.redoBtn.addEventListener('click', redo);
 
-  dom.radiusSlider.addEventListener('input', (e) => {
-    state.radius = parseInt(e.target.value, 10);
-    dom.radiusVal.textContent = String(state.radius);
-    saveSettings();
+  // Floating Settings Popover steppers & toggles
+  dom.radiusInput.addEventListener('input', () => {
+    const v = parseInt(dom.radiusInput.value, 10);
+    if (!Number.isFinite(v)) return;
+    state.radius = clamp(v, 2, 100);
+    savePrefs();
     scheduleRender();
+    scheduleSessionSave();
   });
 
-  dom.thicknessSlider.addEventListener('input', (e) => {
-    state.thickness = parseInt(e.target.value, 10);
-    dom.thicknessVal.textContent = String(state.thickness);
-    saveSettings();
+  dom.thicknessInput.addEventListener('input', () => {
+    const v = parseInt(dom.thicknessInput.value, 10);
+    if (!Number.isFinite(v)) return;
+    state.thickness = clamp(v, 1, 20);
+    savePrefs();
     scheduleRender();
+    scheduleSessionSave();
   });
 
-  dom.textsizeSlider.addEventListener('input', (e) => {
-    state.textSize = parseInt(e.target.value, 10);
-    dom.textsizeVal.textContent = String(state.textSize);
-    saveSettings();
+  dom.opacityInput.addEventListener('input', () => {
+    const v = parseInt(dom.opacityInput.value, 10);
+    if (!Number.isFinite(v)) return;
+    state.opacity = clamp(v, 10, 100);
+    savePrefs();
     scheduleRender();
+    scheduleSessionSave();
   });
 
-  dom.optShowLabels.addEventListener('change', (e) => {
-    state.showLabels = e.target.checked;
-    saveSettings();
+  dom.optShowLabels.addEventListener('change', () => {
+    state.showLabels = dom.optShowLabels.checked;
+    savePrefs();
     scheduleRender();
+    scheduleSessionSave();
   });
 
-  dom.optSummary.addEventListener('change', (e) => {
-    state.exportWithSummary = e.target.checked;
-    saveSettings();
+  dom.jpegQualityInput.addEventListener('input', () => {
+    const v = parseInt(dom.jpegQualityInput.value, 10);
+    if (!Number.isFinite(v)) return;
+    state.jpegQuality = clamp(v, 50, 100);
+    savePrefs();
+    scheduleSessionSave();
   });
 
-  dom.optLog.addEventListener('change', (e) => {
-    state.exportWithLog = e.target.checked;
-    saveSettings();
+  dom.optSummary.addEventListener('change', () => {
+    state.exportWithSummary = dom.optSummary.checked;
+    savePrefs();
+    scheduleSessionSave();
   });
 
-  dom.toolModeSeg.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-mode]');
-    if (!btn) return;
-    setToolMode(btn.getAttribute('data-mode'));
+  // Floating Settings Popover quick actions
+  dom.popFitBtn.addEventListener('click', () => {
+    fitView();
+    closePopover(dom.settingsPopover);
+  });
+  dom.popClearMarkersBtn.addEventListener('click', () => {
+    clearActiveFileMarkers();
+    closePopover(dom.settingsPopover);
+  });
+  dom.popExportBtn.addEventListener('click', () => {
+    closePopover(dom.settingsPopover);
+    handleExportSingle();
+  });
+  dom.popExportAllBtn.addEventListener('click', () => {
+    closePopover(dom.settingsPopover);
+    handleExportAll();
+  });
+  dom.popExportCsvBtn.addEventListener('click', () => {
+    closePopover(dom.settingsPopover);
+    handleExportCsv();
   });
 
-  dom.statsScopeSeg.addEventListener('click', (e) => {
-    const btn = e.target.closest('[data-scope]');
-    if (!btn) return;
-    state.statsScope = btn.getAttribute('data-scope');
-    dom.statsScopeSeg.querySelectorAll('[data-scope]').forEach((el) => {
-      el.classList.toggle('active', el.getAttribute('data-scope') === state.statsScope);
-    });
-    updateStatsUI();
-  });
-
-  // Add custom color
-  dom.newColorPicker.addEventListener('input', (e) => {
-    dom.newColorHex.value = e.target.value.toUpperCase();
-  });
-
-  dom.newColorHex.addEventListener('input', (e) => {
-    const v = e.target.value.trim();
-    if (/^#[0-9a-f]{6}$/i.test(v)) {
-      dom.newColorPicker.value = v.toLowerCase();
-    }
-  });
-
-  dom.confirmAddColorBtn.addEventListener('click', () => {
-    const rawHex = dom.newColorHex.value.trim();
-    const color = (/^#[0-9a-f]{6}$/i.test(rawHex) ? rawHex : dom.newColorPicker.value).toLowerCase();
-    if (state.palette.some((p) => p.color === color)) {
-      notify('このカラーはすでに登録されています', 'warn');
+  // Close floating settings popover on outside click
+  document.addEventListener('click', (e) => {
+    if (!dom.settingsPopover.classList.contains('open')) return;
+    if (e.target.closest('#tiffSettingsPopover') || e.target.closest('[data-t3-popover-toggle="tiffSettingsPopover"]')) {
       return;
     }
-    const labelNum = state.palette.length + 1;
-    state.palette.push({ color, tag: `Class ${labelNum}`, isDefault: false });
-    state.currentColor = color;
-    saveSettings();
-    updateStatsUI();
-    notify(`カラー ${color.toUpperCase()} を追加しました`, 'success');
+    closePopover(dom.settingsPopover);
+  });
+
+  // Stats tab direct export buttons
+  dom.statsExportCsvBtn.addEventListener('click', handleExportCsv);
+  dom.statsExportJpgBtn.addEventListener('click', handleExportSingle);
+
+  // Class Manager add & reset
+  dom.resetClassesBtn.addEventListener('click', resetDefaultClasses);
+
+  dom.newColorPicker.addEventListener('input', () => {
+    const hex = dom.newColorPicker.value.toLowerCase();
+    dom.newClassPresets.querySelectorAll('.ta-preset-dot').forEach((d) => {
+      d.classList.toggle('selected', d.dataset.color === hex);
+    });
+  });
+
+  function addNewClass() {
+    if (state.classes.length >= MAX_CLASSES) {
+      notify(`クラスは最大 ${MAX_CLASSES} 件まで登録できます`, 'warn');
+      return;
+    }
+    const color = dom.newColorPicker.value.toLowerCase();
+    const rawName = (dom.newClassName.value || '').trim();
+    const id = `cls_${state.nextClassSeq++}`;
+    const name = rawName || `Class ${state.classes.length + 1}`;
+    state.classes.push({ id, color, name, visible: true });
+    state.activeClassId = id;
+    dom.newClassName.value = '';
+    savePrefs();
+    updateAllUI();
+    scheduleSessionSave();
+    notify(`クラス「${name}」を追加しました`, 'success');
+  }
+
+  dom.confirmAddColorBtn.addEventListener('click', addNewClass);
+  dom.newClassName.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addNewClass();
+    }
   });
 
   // Zoom bar controls
@@ -1686,26 +2384,28 @@
   });
   dom.zoomFitBtn.addEventListener('click', () => fitView());
 
-  // Export buttons
-  dom.exportBtn.addEventListener('click', handleExportSingle);
-  dom.topbarExportBtn.addEventListener('click', handleExportSingle);
-  dom.exportAllBtn.addEventListener('click', handleExportAll);
-  dom.exportCsvBtn.addEventListener('click', handleExportCsv);
-  dom.topbarCsvBtn.addEventListener('click', handleExportCsv);
-
-  // Local dropzone visual feedback
-  dom.dropZone.addEventListener('dragenter', () => dom.dropZone.classList.add('dragover'));
-  dom.dropZone.addEventListener('dragleave', () => dom.dropZone.classList.remove('dragover'));
-  dom.dropZone.addEventListener('drop', () => dom.dropZone.classList.remove('dragover'));
-
   // Theme change re-render (updates canvas frame shadow/border)
   document.addEventListener('konlab:themechange', () => scheduleRender());
 
   // =========================================================================
   // Boot Initialization
   // =========================================================================
-  function init() {
-    loadSettings();
+  function initRightDrawerDefaultState() {
+    if (!dom.rightDrawer) return;
+    if (window.innerWidth <= 1024) {
+      dom.rightDrawer.classList.add('collapsed');
+      const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
+      if (btn) {
+        btn.classList.remove('active');
+        btn.setAttribute('aria-expanded', 'false');
+      }
+    }
+  }
+
+  async function init() {
+    initRightDrawerDefaultState();
+    loadPrefs();
+    initNewClassPresetSwatches();
 
     if (window.KonLabT3 && typeof window.KonLabT3.initWindowDropOverlay === 'function') {
       window.KonLabT3.initWindowDropOverlay((files) => handleFiles(files));
@@ -1719,6 +2419,8 @@
 
     resizeCanvas();
     updateAllUI();
+
+    await restoreSessionFromCache();
   }
 
   init();

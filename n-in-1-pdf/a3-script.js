@@ -1,31 +1,53 @@
 /**
- * A3 Mix & Auto-Rotate Layout Generator
- * - Page bitmap caching keyed by pageIndex + render scale
- * - Per-page A3 full-sheet toggle with automatic ghost-blank padding
- * - Auto-90° rotation preserved across zoom updates
- * - Debounced & rAF-scheduled preview updates with renderToken cancellation
+ * A3 Mix & Auto-Rotate Layout Generator v2.1.0
+ * - LRU page bitmap cache (max 64 entries) via KonLabT3.createLRUMap
+ * - Settings persistence in localStorage (`a3pdf-settings-v2`)
+ * - Last-file ArrayBuffer cache & auto-restore via KonLabT3.Cache (`a3pdf-last-file`, <= 25 MB)
+ * - Per-page A3 full-sheet toggle with automatic ghost-blank padding & auto-90° rotation
+ * - Margin, 2-up gap, page range filter, center divider toggle
+ * - Docked right drawer sheet list jump & export summary
  * - Vector-preserving A3 PDF export & high-quality print via pdf-lib
  */
 (function () {
   'use strict';
 
   const PRESET_STORAGE_KEY = 'a3PrintPresets';
+  const SETTINGS_STORAGE_KEY = 'a3pdf-settings-v2';
+  const LAST_FILE_CACHE_KEY = 'a3pdf-last-file';
+  const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
+
   const PREVIEW_MAX_WIDTH = 800;
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
   const DECODE_CONCURRENCY = 3;
 
   // State
-  let currentFile = null;
+  let currentFileName = '';
+  let currentFileSize = 0;
+  let currentPdfBuffer = null;
   let originalPdfDoc = null;
   let pageMapping = []; // { type: 'page', pageIndex, originalOrder, isA3Full } | { type: 'blank' }
   let deletedPages = []; // { pageIndex, originalOrder, isA3Full }
+
   let a3Orientation = 'Landscape';
   let globalScale = 1.0;
+  let globalPaddingMm = 0;
+  let cellGapMm = 0;
+  let dividerEnabled = false;
+  let pageRangeStr = '';
   let uiZoom = 1.0;
+  let cacheStatusText = '待機中';
 
-  // Caching & render lifecycle
-  const pageBitmapCache = new Map(); // `${pageIndex}@${scaleKey}` -> { url, isLandscape, width, height }
+  // LRU Bitmap Cache & Render Lifecycle
+  const activeBlobUrls = new Set();
+  const pageBitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
+    ? window.KonLabT3.createLRUMap(64, (_, entry) => {
+        if (entry && entry.canvas) {
+          entry.canvas.width = 0;
+          entry.canvas.height = 0;
+        }
+      })
+    : new Map();
   const inFlightRenders = new Map();
   let renderToken = 0;
   let renderDebounceTimer = null;
@@ -36,27 +58,40 @@
   let isExporting = false;
 
   // DOM Elements
-  const dropZone = document.getElementById('drop-zone');
   const fileInput = document.getElementById('file-upload');
-  const fileInfo = document.getElementById('file-info');
-  const fileInfoName = document.getElementById('file-info-name');
+  const btnOpenFile = document.getElementById('btn-open-file');
   const emptySelectBtn = document.getElementById('empty-select-btn');
 
   const a3OrientationSeg = document.getElementById('a3-orientation-seg');
+  const globalPaddingInput = document.getElementById('global-margin-input');
+  const cellGapInput = document.getElementById('cell-gap-input');
   const zoomScaleSlider = document.getElementById('zoom-slider');
   const zoomScaleInput = document.getElementById('zoom-input');
+  const pageRangeInput = document.getElementById('page-range-input');
+  const dividerToggle = document.getElementById('divider-toggle');
 
   const presetSelect = document.getElementById('preset-select');
   const presetNameInput = document.getElementById('preset-name');
   const btnSavePreset = document.getElementById('btn-save-preset');
   const btnDeletePreset = document.getElementById('btn-delete-preset');
 
+  const sheetListEl = document.getElementById('sheet-list');
   const deletedPagesGroup = document.getElementById('deleted-pages-group');
   const deletedPagesList = document.getElementById('deleted-pages-list');
   const btnRestoreAll = document.getElementById('btn-restore-all');
 
+  const summaryFilename = document.getElementById('summary-filename');
+  const summaryPages = document.getElementById('summary-pages');
+  const summarySheets = document.getElementById('summary-sheets');
+  const summaryLayout = document.getElementById('summary-layout');
+  const summaryRange = document.getElementById('summary-range');
+  const summaryCache = document.getElementById('summary-cache');
+
+  const btnExportTop = document.getElementById('btn-export-top');
   const btnExport = document.getElementById('btn-export');
+  const btnExportDrawer = document.getElementById('btn-export-drawer');
   const btnPrint = document.getElementById('btn-print');
+  const btnPrintDrawer = document.getElementById('btn-print-drawer');
   const sheetSummaryBadge = document.getElementById('sheet-summary-badge');
 
   const btnZoomIn = document.getElementById('btn-preview-zoom-in');
@@ -85,17 +120,68 @@
     }
   }
 
+  function formatBytes(bytes) {
+    if (window.KonLabT3 && typeof window.KonLabT3.formatBytes === 'function') {
+      return window.KonLabT3.formatBytes(bytes);
+    }
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
   function clamp(val, min, max) {
     return Math.min(max, Math.max(min, val));
   }
 
-  // Pack pageMapping into A3 sheets (shared by preview & PDF export)
-  function packSheets(mapping) {
+  function parsePageRange(str, totalPages) {
+    const normalized = String(str || '')
+      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
+      .replace(/[－ー―–—]/g, '-')
+      .replace(/[、，]/g, ',')
+      .trim();
+    if (!normalized) return null;
+
+    const allowed = new Set();
+    const parts = normalized.split(',');
+    for (const raw of parts) {
+      const part = raw.trim();
+      if (!part) continue;
+      const rangeMatch = part.match(/^(\d+)\s*-\s*(\d*)$/);
+      if (rangeMatch) {
+        const start = Math.max(1, parseInt(rangeMatch[1], 10));
+        const end = rangeMatch[2] ? Math.min(totalPages, parseInt(rangeMatch[2], 10)) : totalPages;
+        if (start <= end) {
+          for (let p = start; p <= end; p++) allowed.add(p - 1);
+        }
+      } else if (/^\d+$/.test(part)) {
+        const p = parseInt(part, 10);
+        if (p >= 1 && p <= totalPages) allowed.add(p - 1);
+      }
+    }
+    return allowed;
+  }
+
+  function getActiveEntries() {
+    if (!originalPdfDoc) return [];
+    const allowedSet = parsePageRange(pageRangeStr, originalPdfDoc.numPages);
+    if (!allowedSet) {
+      return pageMapping.map((item, idx) => ({ item, mapIndex: idx }));
+    }
+    const result = [];
+    for (let i = 0; i < pageMapping.length; i++) {
+      const item = pageMapping[i];
+      if (item.type === 'blank' || allowedSet.has(item.pageIndex)) {
+        result.push({ item, mapIndex: i });
+      }
+    }
+    return result;
+  }
+
+  // Pack active entries into A3 sheets (shared by preview & PDF export)
+  function packSheets(entries) {
     const sheets = [];
     let currentSheet = [];
 
-    for (let i = 0; i < mapping.length; i++) {
-      const item = mapping[i];
+    for (let i = 0; i < entries.length; i++) {
+      const { item, mapIndex } = entries[i];
       if (item.type === 'page' && item.isA3Full) {
         if (currentSheet.length > 0) {
           while (currentSheet.length < 2) {
@@ -104,9 +190,9 @@
           sheets.push(currentSheet);
           currentSheet = [];
         }
-        sheets.push([{ ...item, _mapIndex: i, _ref: item }]);
+        sheets.push([{ ...item, _mapIndex: mapIndex, _ref: item }]);
       } else {
-        currentSheet.push({ ...item, _mapIndex: i, _ref: item });
+        currentSheet.push({ ...item, _mapIndex: mapIndex, _ref: item });
         if (currentSheet.length === 2) {
           sheets.push(currentSheet);
           currentSheet = [];
@@ -122,6 +208,52 @@
     }
 
     return sheets;
+  }
+
+  // Settings Persistence
+  function saveSettings() {
+    try {
+      const data = {
+        a3Orientation,
+        globalScale,
+        globalPaddingMm,
+        cellGapMm,
+        dividerEnabled,
+        pageRangeStr
+      };
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(data));
+    } catch (_) {
+      // ignore storage errors
+    }
+  }
+
+  function restoreSettings() {
+    try {
+      const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+      if (!raw) return;
+      const s = JSON.parse(raw);
+      if (!s || typeof s !== 'object') return;
+      if (s.a3Orientation === 'Portrait' || s.a3Orientation === 'Landscape') a3Orientation = s.a3Orientation;
+      if (Number.isFinite(s.globalScale)) globalScale = clamp(parseFloat(s.globalScale), 0.1, 3.0);
+      if (Number.isFinite(s.globalPaddingMm)) globalPaddingMm = clamp(parseInt(s.globalPaddingMm, 10), 0, 40);
+      if (Number.isFinite(s.cellGapMm)) cellGapMm = clamp(parseInt(s.cellGapMm, 10), 0, 30);
+      if (typeof s.dividerEnabled === 'boolean') dividerEnabled = s.dividerEnabled;
+      if (typeof s.pageRangeStr === 'string') pageRangeStr = s.pageRangeStr;
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  function syncAllControlsFromState() {
+    a3OrientationSeg.querySelectorAll('[data-a3-orientation]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.a3Orientation === a3Orientation);
+    });
+    globalPaddingInput.value = String(globalPaddingMm);
+    cellGapInput.value = String(cellGapMm);
+    zoomScaleSlider.value = String(globalScale);
+    zoomScaleInput.value = globalScale.toFixed(2);
+    pageRangeInput.value = pageRangeStr;
+    dividerToggle.checked = dividerEnabled;
   }
 
   // Loading Overlay helpers
@@ -157,9 +289,8 @@
 
   // Cache Management
   function clearPageCache() {
-    pageBitmapCache.forEach((entry) => {
-      if (entry && entry.url) URL.revokeObjectURL(entry.url);
-    });
+    activeBlobUrls.forEach((url) => URL.revokeObjectURL(url));
+    activeBlobUrls.clear();
     pageBitmapCache.clear();
     inFlightRenders.clear();
   }
@@ -210,8 +341,10 @@
         return null;
       }
 
+      const url = URL.createObjectURL(blob);
+      activeBlobUrls.add(url);
       const entry = {
-        url: URL.createObjectURL(blob),
+        url,
         isLandscape,
         width: baseViewport.width,
         height: baseViewport.height
@@ -226,27 +359,96 @@
     return promise;
   }
 
-  // UI Sync Helpers
-  function syncOrientationUI(ori) {
-    a3Orientation = ori === 'Portrait' ? 'Portrait' : 'Landscape';
-    a3OrientationSeg.querySelectorAll('[data-a3-orientation]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.a3Orientation === a3Orientation);
+  // Summary & Sheet List Drawer Updates
+  function updateExportButtonsDisabled() {
+    const disabled = isExporting || !originalPdfDoc;
+    [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer].forEach((btn) => {
+      if (btn) btn.disabled = disabled;
     });
   }
 
-  function updateSummaryBadge() {
+  function updateSummaryUI(sheetInfos = null) {
+    const oriLabel = a3Orientation === 'Portrait' ? 'A3縦 (上下2面)' : 'A3横 (左右2面)';
+    summaryRange.textContent = pageRangeStr.trim() ? pageRangeStr.trim() : '全ページ';
+    summaryCache.textContent = cacheStatusText;
+
     if (!originalPdfDoc) {
       sheetSummaryBadge.textContent = 'PDF未読込';
       sheetSummaryBadge.classList.remove('t3-badge-accent');
+      summaryFilename.textContent = '未読込';
+      summaryFilename.title = '';
+      summaryPages.textContent = '—';
+      summarySheets.textContent = '—';
+      summaryLayout.textContent = oriLabel;
+      sheetListEl.innerHTML = '<div class="n1-drawer-empty">PDFを読み込むとシート一覧が表示されます</div>';
       return;
     }
-    const sheets = packSheets(pageMapping);
-    const activePages = pageMapping.filter((item) => item.type === 'page').length;
-    const a3FullCount = pageMapping.filter((item) => item.type === 'page' && item.isA3Full).length;
-    const oriLabel = a3Orientation === 'Portrait' ? 'A3縦' : 'A3横';
+
+    const activeEntries = getActiveEntries();
+    const sheets = packSheets(activeEntries);
+    const activePages = activeEntries.filter((e) => e.item.type === 'page').length;
+    const a3FullCount = activeEntries.filter((e) => e.item.type === 'page' && e.item.isA3Full).length;
+    const shortOri = a3Orientation === 'Portrait' ? 'A3縦' : 'A3横';
     const extra = a3FullCount > 0 ? ` · 全画面${a3FullCount}` : '';
-    sheetSummaryBadge.textContent = `${activePages}ページ → ${Math.max(1, sheets.length)}枚 (${oriLabel}${extra})`;
+
+    sheetSummaryBadge.textContent = `${activePages}頁 → ${Math.max(1, sheets.length)}枚 (${shortOri}${extra})`;
     sheetSummaryBadge.classList.add('t3-badge-accent');
+
+    summaryFilename.textContent = currentFileName;
+    summaryFilename.title = currentFileName;
+    summaryPages.textContent = `${activePages} / ${originalPdfDoc.numPages} ページ`;
+    summarySheets.textContent = `${Math.max(1, sheets.length)} シート`;
+    summaryLayout.textContent = a3FullCount > 0 ? `${shortOri} · 全画面${a3FullCount}頁` : oriLabel;
+
+    if (sheetInfos) {
+      renderSheetListDrawer(sheetInfos);
+    }
+  }
+
+  function renderSheetListDrawer(sheetInfos) {
+    if (!sheetInfos.length) {
+      sheetListEl.innerHTML = '<div class="n1-drawer-empty">表示対象のシートがありません</div>';
+      return;
+    }
+    const frag = document.createDocumentFragment();
+    sheetInfos.forEach((info) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'n1-sheet-item';
+      btn.dataset.sheetIndex = String(info.sheetIndex);
+
+      const title = document.createElement('span');
+      title.className = 'n1-sheet-item-title';
+      title.textContent = `シート ${info.sheetIndex + 1}`;
+
+      const meta = document.createElement('span');
+      meta.className = 'n1-sheet-item-meta';
+
+      const rangeBadge = document.createElement('span');
+      rangeBadge.className = 'n1-sheet-item-range';
+      if (info.isA3Full && info.pageNums.length === 1) {
+        rangeBadge.textContent = `A3全画面 P.${info.pageNums[0]}`;
+      } else if (info.pageNums.length === 0) {
+        rangeBadge.textContent = '空白';
+      } else {
+        rangeBadge.textContent = info.pageNums.map((n) => `P.${n}`).join(' / ');
+      }
+      meta.appendChild(rangeBadge);
+
+      btn.appendChild(title);
+      btn.appendChild(meta);
+      btn.addEventListener('click', () => {
+        const target = document.getElementById(`sheet-${info.sheetIndex + 1}`);
+        if (target) {
+          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          sheetListEl.querySelectorAll('.n1-sheet-item').forEach((el) => el.classList.toggle('active', el === btn));
+          target.classList.add('sheet-flash');
+          setTimeout(() => target.classList.remove('sheet-flash'), 900);
+        }
+      });
+      frag.appendChild(btn);
+    });
+    sheetListEl.replaceChildren(frag);
   }
 
   function updateUIZoom() {
@@ -276,8 +478,9 @@
   }
 
   function scheduleRender(debounceMs = 0) {
+    saveSettings();
     if (!originalPdfDoc) {
-      updateSummaryBadge();
+      updateSummaryUI();
       return;
     }
     if (renderDebounceTimer !== null) {
@@ -326,7 +529,13 @@
   function loadPresets() {
     const presets = readPresets();
     if (Object.keys(presets).length === 0) {
-      presets['デフォルト'] = { a3Orientation: 'Landscape', globalScale: 1.0 };
+      presets['デフォルト'] = {
+        a3Orientation: 'Landscape',
+        globalScale: 1.0,
+        globalPaddingMm: 0,
+        cellGapMm: 0,
+        dividerEnabled: false
+      };
       writePresets(presets);
     }
 
@@ -344,11 +553,13 @@
     const preset = presets[name];
     if (!preset) return;
 
-    syncOrientationUI(preset.a3Orientation || 'Landscape');
+    a3Orientation = preset.a3Orientation === 'Portrait' ? 'Portrait' : 'Landscape';
     globalScale = clamp(parseFloat(preset.globalScale) || 1.0, 0.1, 3.0);
-    zoomScaleSlider.value = String(globalScale);
-    zoomScaleInput.value = globalScale.toFixed(2);
+    globalPaddingMm = clamp(preset.globalPaddingMm !== undefined ? parseInt(preset.globalPaddingMm, 10) : 0, 0, 40);
+    cellGapMm = clamp(preset.cellGapMm !== undefined ? parseInt(preset.cellGapMm, 10) : 0, 0, 30);
+    dividerEnabled = Boolean(preset.dividerEnabled);
 
+    syncAllControlsFromState();
     scheduleScaleUpdate();
     scheduleRender(0);
     notify(`プリセット「${name}」を適用しました`, 'info');
@@ -356,7 +567,13 @@
 
   function savePreset(name) {
     const presets = readPresets();
-    presets[name] = { a3Orientation, globalScale };
+    presets[name] = {
+      a3Orientation,
+      globalScale,
+      globalPaddingMm,
+      cellGapMm,
+      dividerEnabled
+    };
     writePresets(presets);
     loadPresets();
     presetSelect.value = name;
@@ -374,24 +591,37 @@
     notify(`プリセット「${name}」を削除しました`, 'info');
   }
 
-  // File Handling
-  async function handleFile(file) {
-    if (!file) return;
-    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-    if (!isPdf) {
-      notify('PDFファイルを選択してください。', 'warn');
+  // IndexedDB Cache Helper
+  async function cacheLastPdf(buffer, fileName) {
+    const cacheApi = window.KonLabT3 && window.KonLabT3.Cache;
+    if (!cacheApi) {
+      cacheStatusText = '利用不可';
       return;
     }
+    if (!cacheApi.isEnabled()) {
+      cacheStatusText = 'キャッシュ無効';
+      return;
+    }
+    if (buffer.byteLength > MAX_PDF_CACHE_BYTES) {
+      cacheStatusText = `25 MB超のため未保存 (${formatBytes(buffer.byteLength)})`;
+      return;
+    }
+    const ok = await cacheApi.set(
+      LAST_FILE_CACHE_KEY,
+      { name: fileName, size: buffer.byteLength, buffer: buffer.slice(0), savedAt: Date.now() },
+      { sizeBytes: buffer.byteLength }
+    );
+    cacheStatusText = ok ? `保存済 (${formatBytes(buffer.byteLength)})` : '保存スキップ';
+  }
 
+  // Core PDF Buffer Loader
+  async function loadPdfFromBuffer(rawBuffer, fileName, opts = {}) {
     renderToken++;
-    showLoading(0, 'PDFを読み込んでいます...');
-
-    fileInfoName.textContent = `読込中: ${file.name}`;
-    fileInfo.classList.remove('hidden');
+    showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込んでいます...');
 
     try {
-      const buffer = await file.arrayBuffer();
-      const loadingTask = pdfjsLib.getDocument({ data: buffer });
+      const keptBuffer = rawBuffer.slice(0);
+      const loadingTask = pdfjsLib.getDocument({ data: keptBuffer.slice(0) });
       const nextDoc = await loadingTask.promise;
 
       clearPageCache();
@@ -403,7 +633,9 @@
         }
       }
 
-      currentFile = file;
+      currentFileName = fileName;
+      currentFileSize = keptBuffer.byteLength;
+      currentPdfBuffer = keptBuffer;
       originalPdfDoc = nextDoc;
       pageMapping = [];
       deletedPages = [];
@@ -412,22 +644,39 @@
         pageMapping.push({ type: 'page', pageIndex: i, originalOrder: i, isA3Full: false });
       }
 
-      fileInfoName.textContent = `${file.name} (${originalPdfDoc.numPages}ページ)`;
-      fileInfoName.title = file.name;
-      btnExport.disabled = false;
-      btnPrint.disabled = false;
+      if (opts.fromCache) {
+        cacheStatusText = `復元済 (${formatBytes(keptBuffer.byteLength)})`;
+      } else {
+        await cacheLastPdf(keptBuffer, fileName);
+      }
 
-      updateSummaryBadge();
+      updateExportButtonsDisabled();
+      updateSummaryUI();
       await renderLayout();
-      notify(`${file.name} (${originalPdfDoc.numPages}ページ) を読み込みました`, 'success');
+
+      if (opts.fromCache) {
+        notify('前回のPDFをキャッシュから復元しました', 'info');
+      } else {
+        notify(`${fileName} (${originalPdfDoc.numPages}ページ) を読み込みました`, 'success');
+      }
     } catch (err) {
       console.error(err);
-      notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
-      if (!originalPdfDoc) {
-        fileInfo.classList.add('hidden');
+      if (!opts.fromCache) {
+        notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
       }
       hideLoading();
     }
+  }
+
+  async function handleFile(file) {
+    if (!file) return;
+    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+    if (!isPdf) {
+      notify('PDFファイルを選択してください。', 'warn');
+      return;
+    }
+    const buffer = await file.arrayBuffer();
+    await loadPdfFromBuffer(buffer, file.name, { fromCache: false });
   }
 
   // Deleted Pages Tray
@@ -526,12 +775,11 @@
     if (!originalPdfDoc) return;
     const myToken = ++renderToken;
 
-    updateSummaryBadge();
-
+    const activeEntries = getActiveEntries();
     const uniqueIndices = [];
     const seen = new Set();
-    for (let i = 0; i < pageMapping.length; i++) {
-      const item = pageMapping[i];
+    for (let i = 0; i < activeEntries.length; i++) {
+      const item = activeEntries[i].item;
       if (item.type === 'page' && !seen.has(item.pageIndex)) {
         seen.add(item.pageIndex);
         uniqueIndices.push(item.pageIndex);
@@ -541,11 +789,13 @@
     const ok = await ensurePagesCached(uniqueIndices, myToken);
     if (!ok || myToken !== renderToken) return;
 
+    const physicalW = a3Orientation === 'Portrait' ? 297 : 420;
+    const physicalH = a3Orientation === 'Portrait' ? 420 : 297;
     const sheetVisualWidth = 640;
-    const aspect = a3Orientation === 'Portrait' ? Math.SQRT2 : 1 / Math.SQRT2;
-    const sheetVisualHeight = sheetVisualWidth * aspect;
+    const sheetVisualHeight = sheetVisualWidth * (physicalH / physicalW);
+    const pxPerMm = sheetVisualWidth / physicalW;
 
-    const sheets = packSheets(pageMapping);
+    const sheets = packSheets(activeEntries);
     if (sheets.length === 0) sheets.push([]);
 
     // Pre-compute duplicate occurrence count per mapIndex
@@ -560,6 +810,7 @@
     }
 
     const frag = document.createDocumentFragment();
+    const sheetInfos = [];
 
     for (let s = 0; s < sheets.length; s++) {
       const sheetItems = sheets[s];
@@ -569,6 +820,7 @@
 
       const wrapperEl = document.createElement('div');
       wrapperEl.className = 'sheet-wrapper';
+      wrapperEl.id = `sheet-${s + 1}`;
 
       const metaEl = document.createElement('div');
       metaEl.className = 'sheet-meta';
@@ -583,7 +835,11 @@
       sheetEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
       sheetEl.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
       sheetEl.style.gridAutoFlow = 'row';
-      sheetEl.style.padding = '0px';
+      const padPx = globalPaddingMm * pxPerMm;
+      sheetEl.style.padding = `${padPx}px`;
+      sheetEl.style.gap = (!isA3Sheet && cellGapMm > 0) ? `${cellGapMm * pxPerMm}px` : '0px';
+
+      const pageNumsInSheet = [];
 
       for (let i = 0; i < sheetItems.length; i++) {
         const slotItem = sheetItems[i];
@@ -593,11 +849,17 @@
         const slotEl = document.createElement('div');
         slotEl.className = 'slot';
 
+        if (dividerEnabled && !isA3Sheet && i === 0) {
+          if (a3Orientation === 'Landscape') slotEl.classList.add('divider-right');
+          else slotEl.classList.add('divider-bottom');
+        }
+
         const overlayEl = document.createElement('div');
         overlayEl.className = 'slot-overlay';
 
         if (slotItem && slotItem.type !== 'ghost-blank') {
           if (slotItem.type === 'page') {
+            pageNumsInSheet.push(slotItem.pageIndex + 1);
             const cached = pageBitmapCache.get(getCacheKey(slotItem.pageIndex));
             const img = document.createElement('img');
             img.className = 'page-preview-img';
@@ -607,8 +869,8 @@
 
             if (cached) {
               img.src = cached.url;
-              const slotW = (a3Orientation === 'Portrait' ? 297 : 420) / cols;
-              const slotH = (a3Orientation === 'Portrait' ? 420 : 297) / rows;
+              const slotW = (physicalW - globalPaddingMm * 2 - (cols > 1 ? cellGapMm : 0)) / cols;
+              const slotH = (physicalH - globalPaddingMm * 2 - (rows > 1 ? cellGapMm : 0)) / rows;
               const isSlotLandscape = slotW > slotH;
 
               if (cached.isLandscape !== isSlotLandscape) {
@@ -689,6 +951,7 @@
         sheetEl.appendChild(slotEl);
       }
 
+      sheetInfos.push({ sheetIndex: s, isA3Full: isA3Sheet, pageNums: pageNumsInSheet });
       wrapperEl.appendChild(sheetEl);
       frag.appendChild(wrapperEl);
     }
@@ -696,25 +959,32 @@
     if (myToken !== renderToken) return;
     previewContainer.replaceChildren(frag);
     updateDeletedPagesTray();
-    updateSummaryBadge();
+    updateSummaryUI(sheetInfos);
   }
 
   // Vector-preserving A3 PDF Export via pdf-lib
   async function createFinalPdfBlob() {
-    if (!currentFile) return null;
+    if (!currentPdfBuffer || !originalPdfDoc) return null;
 
-    const { PDFDocument, degrees } = window.PDFLib;
+    const { PDFDocument, degrees, rgb } = window.PDFLib;
     const finalDoc = await PDFDocument.create();
-
-    const freshBuffer = await currentFile.arrayBuffer();
-    const srcDoc = await PDFDocument.load(freshBuffer);
+    const srcDoc = await PDFDocument.load(currentPdfBuffer.slice(0));
 
     const A3_W = 841.89;
     const A3_H = 1190.55;
     const PAGE_WIDTH = a3Orientation === 'Portrait' ? Math.min(A3_W, A3_H) : Math.max(A3_W, A3_H);
     const PAGE_HEIGHT = a3Orientation === 'Portrait' ? Math.max(A3_W, A3_H) : Math.min(A3_W, A3_H);
 
-    const sheets = packSheets(pageMapping);
+    const padPt = globalPaddingMm * 2.83465;
+    const gapPt = cellGapMm * 2.83465;
+    const printableW = PAGE_WIDTH - padPt * 2;
+    const printableH = PAGE_HEIGHT - padPt * 2;
+
+    if (printableW <= 20 || printableH <= 20) {
+      throw new Error('余白が大きすぎるため出力領域を確保できません。余白を減らしてください。');
+    }
+
+    const sheets = packSheets(getActiveEntries());
     const pageVariationsNeeded = new Set();
 
     sheets.forEach((sheetItems) => {
@@ -741,8 +1011,8 @@
 
       const cols = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
       const rows = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 2 : 1);
-      const cellW = PAGE_WIDTH / cols;
-      const cellH = PAGE_HEIGHT / rows;
+      const cellW = (printableW - (cols > 1 ? gapPt : 0)) / cols;
+      const cellH = (printableH - (rows > 1 ? gapPt : 0)) / rows;
 
       const shouldRotate = (origBox.width > origBox.height) !== (cellW > cellH);
 
@@ -789,8 +1059,8 @@
 
           const col = i % cols;
           const row = Math.floor(i / cols);
-          const x = col * cellW;
-          const y = PAGE_HEIGHT - (row + 1) * cellH;
+          const x = padPt + col * (cellW + (cols > 1 ? gapPt : 0));
+          const y = padPt + printableH - (row + 1) * cellH - row * (cols === 1 && !isA3Sheet ? gapPt : 0);
 
           if (shouldRotate) {
             currentSheetPage.drawPage(embeddedPage, {
@@ -809,6 +1079,27 @@
         updateLoadingProgress(currentProgress, maxProgress);
       }
 
+      if (dividerEnabled && !isA3Sheet) {
+        const color = rgb(0.5, 0.5, 0.5);
+        if (a3Orientation === 'Landscape') {
+          const midX = PAGE_WIDTH / 2;
+          currentSheetPage.drawLine({
+            start: { x: midX, y: padPt },
+            end: { x: midX, y: PAGE_HEIGHT - padPt },
+            thickness: 0.5,
+            color
+          });
+        } else {
+          const midY = PAGE_HEIGHT / 2;
+          currentSheetPage.drawLine({
+            start: { x: padPt, y: midY },
+            end: { x: PAGE_WIDTH - padPt, y: midY },
+            thickness: 0.5,
+            color
+          });
+        }
+      }
+
       if (s % 5 === 0) {
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -820,12 +1111,11 @@
 
   function setExportBusy(busy) {
     isExporting = busy;
-    btnExport.disabled = busy || !originalPdfDoc;
-    btnPrint.disabled = busy || !originalPdfDoc;
+    updateExportButtonsDisabled();
   }
 
   async function generateA3Pdf() {
-    if (!currentFile || isExporting) return;
+    if (!currentPdfBuffer || isExporting) return;
     setExportBusy(true);
     showLoading(0, 'A3 PDFを書き出し中...');
 
@@ -836,7 +1126,7 @@
       const url = URL.createObjectURL(blob);
       const now = new Date();
       const yymmdd = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-      const baseName = currentFile.name.replace(/\.pdf$/i, '');
+      const baseName = currentFileName.replace(/\.pdf$/i, '');
 
       const a = document.createElement('a');
       a.href = url;
@@ -857,7 +1147,7 @@
   }
 
   async function generatePrintPdf() {
-    if (!currentFile || isExporting) return;
+    if (!currentPdfBuffer || isExporting) return;
     setExportBusy(true);
     showLoading(0, '印刷用A3 PDFを生成中...');
 
@@ -878,44 +1168,38 @@
     }
   }
 
+  // Auto-restore cached PDF on startup
+  async function tryRestoreCachedPdf() {
+    const cacheApi = window.KonLabT3 && window.KonLabT3.Cache;
+    if (!cacheApi || !cacheApi.isEnabled()) {
+      cacheStatusText = cacheApi ? 'キャッシュ無効' : '利用不可';
+      updateSummaryUI();
+      return;
+    }
+    try {
+      const cached = await cacheApi.get(LAST_FILE_CACHE_KEY);
+      if (cached && cached.buffer && cached.name) {
+        await loadPdfFromBuffer(cached.buffer, cached.name, { fromCache: true });
+      }
+    } catch (_) {
+      // ignore restore errors
+    }
+  }
+
   // Initialization
   function init() {
+    restoreSettings();
+    syncAllControlsFromState();
+    updateSummaryUI();
+
     if (window.KonLabT3 && typeof window.KonLabT3.initWindowDropOverlay === 'function') {
       window.KonLabT3.initWindowDropOverlay((files) => {
         if (files && files.length > 0) handleFile(files[0]);
       });
     }
 
-    dropZone.addEventListener('dragover', (e) => {
-      e.preventDefault();
-      dropZone.classList.add('dragover');
-    });
-    dropZone.addEventListener('dragleave', (e) => {
-      e.preventDefault();
-      dropZone.classList.remove('dragover');
-    });
-    dropZone.addEventListener('drop', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      dropZone.classList.remove('dragover');
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-        handleFile(e.dataTransfer.files[0]);
-      }
-    });
-    dropZone.addEventListener('click', (e) => {
-      if (e.target.closest('label[for="file-upload"]')) return;
-      fileInput.click();
-    });
-    dropZone.addEventListener('keydown', (e) => {
-      if (e.key === 'Enter' || e.key === ' ') {
-        e.preventDefault();
-        fileInput.click();
-      }
-    });
-
-    if (emptySelectBtn) {
-      emptySelectBtn.addEventListener('click', () => fileInput.click());
-    }
+    if (btnOpenFile) btnOpenFile.addEventListener('click', () => fileInput.click());
+    if (emptySelectBtn) emptySelectBtn.addEventListener('click', () => fileInput.click());
 
     fileInput.addEventListener('change', (e) => {
       if (e.target.files && e.target.files.length > 0) {
@@ -940,13 +1224,56 @@
     a3OrientationSeg.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-a3-orientation]');
       if (!btn) return;
-      syncOrientationUI(btn.dataset.a3Orientation);
+      a3Orientation = btn.dataset.a3Orientation === 'Portrait' ? 'Portrait' : 'Landscape';
+      a3OrientationSeg.querySelectorAll('[data-a3-orientation]').forEach((b) => {
+        b.classList.toggle('active', b.dataset.a3Orientation === a3Orientation);
+      });
+      scheduleRender(0);
+    });
+
+    globalPaddingInput.addEventListener('input', () => {
+      const parsed = parseInt(globalPaddingInput.value, 10);
+      globalPaddingMm = Number.isFinite(parsed) ? clamp(parsed, 0, 40) : 0;
+      scheduleRender(40);
+    });
+    globalPaddingInput.addEventListener('change', () => {
+      const parsed = parseInt(globalPaddingInput.value, 10);
+      globalPaddingMm = Number.isFinite(parsed) ? clamp(parsed, 0, 40) : 0;
+      globalPaddingInput.value = String(globalPaddingMm);
+      scheduleRender(0);
+    });
+
+    cellGapInput.addEventListener('input', () => {
+      const parsed = parseInt(cellGapInput.value, 10);
+      cellGapMm = Number.isFinite(parsed) ? clamp(parsed, 0, 30) : 0;
+      scheduleRender(40);
+    });
+    cellGapInput.addEventListener('change', () => {
+      const parsed = parseInt(cellGapInput.value, 10);
+      cellGapMm = Number.isFinite(parsed) ? clamp(parsed, 0, 30) : 0;
+      cellGapInput.value = String(cellGapMm);
+      scheduleRender(0);
+    });
+
+    pageRangeInput.addEventListener('input', () => {
+      pageRangeStr = pageRangeInput.value;
+      scheduleRender(180);
+    });
+    pageRangeInput.addEventListener('change', () => {
+      pageRangeStr = pageRangeInput.value.trim();
+      pageRangeInput.value = pageRangeStr;
+      scheduleRender(0);
+    });
+
+    dividerToggle.addEventListener('change', () => {
+      dividerEnabled = dividerToggle.checked;
       scheduleRender(0);
     });
 
     zoomScaleSlider.addEventListener('input', () => {
       globalScale = clamp(parseFloat(zoomScaleSlider.value) || 1.0, 0.1, 3.0);
       zoomScaleInput.value = globalScale.toFixed(2);
+      saveSettings();
       scheduleScaleUpdate();
     });
     zoomScaleInput.addEventListener('input', () => {
@@ -954,6 +1281,7 @@
       if (!Number.isFinite(parsed)) return;
       globalScale = clamp(parsed, 0.1, 3.0);
       zoomScaleSlider.value = String(globalScale);
+      saveSettings();
       scheduleScaleUpdate();
     });
     zoomScaleInput.addEventListener('change', () => {
@@ -961,6 +1289,7 @@
       globalScale = Number.isFinite(parsed) ? clamp(parsed, 0.1, 3.0) : 1.0;
       zoomScaleSlider.value = String(globalScale);
       zoomScaleInput.value = globalScale.toFixed(2);
+      saveSettings();
       scheduleScaleUpdate();
     });
 
@@ -1003,10 +1332,22 @@
       notify('除外されたページをすべて復元しました', 'info');
     });
 
-    btnExport.addEventListener('click', generateA3Pdf);
-    btnPrint.addEventListener('click', generatePrintPdf);
+    [btnExportTop, btnExport, btnExportDrawer].forEach((btn) => {
+      if (btn) btn.addEventListener('click', generateA3Pdf);
+    });
+    [btnPrint, btnPrintDrawer].forEach((btn) => {
+      if (btn) btn.addEventListener('click', generatePrintPdf);
+    });
+
+    document.addEventListener('konlab:cachetoggle', (e) => {
+      const enabled = e && e.detail ? e.detail.enabled : true;
+      cacheStatusText = enabled ? '有効' : 'キャッシュ無効';
+      updateSummaryUI();
+    });
 
     window.addEventListener('pagehide', clearPageCache);
+
+    tryRestoreCachedPdf();
   }
 
   if (document.readyState === 'loading') {

@@ -3,8 +3,11 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>TIFF Annotator — Kon-Lab</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🎯</text></svg>">
+  <title>TIFF アノテーター — Web Tools</title>
+  <link rel="icon" type="image/png" href="../favicon.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
   <script>
     (function () {
       try {
@@ -21,231 +24,95 @@
   <link rel="stylesheet" href="style.css">
   <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.min.js"></script>
 </head>
-<body>
+<body data-app-name="TIFF アノテーター" data-app-version="2.1.0">
+  <!-- Hidden global file input -->
+  <input type="file" id="file-input" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,image/*" multiple hidden>
+
   <div class="t3-shell">
-    <!-- Sidebar -->
-    <aside class="t3-sidebar" id="sidebar">
+    <!-- Left Hierarchical Resizable Sidebar -->
+    <aside class="t3-sidebar" id="sidebar" aria-label="ツールナビゲーション">
       <div class="t3-sidebar-header">
-        <a href="../index.html" class="t3-brand" title="Kon-Lab ポータルへ戻る">
-          <span class="t3-brand-mark">KL</span>
-          <span>TIFF Annotator</span>
+        <a href="../index.html" class="t3-brand" title="Web Tools ポータルへ戻る">
+          <img src="../favicon.png" alt="" width="20" height="20" class="ta-brand-img">
+          <span>Web Tools</span>
         </a>
-        <button type="button" class="t3-btn t3-btn-sm" id="add-files-btn" title="画像を追加">
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
-          <span>追加</span>
+        <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを閉じる" title="サイドバーを閉じる">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect width="18" height="18" x="3" y="3" rx="2"/>
+            <path d="M9 3v18"/>
+          </svg>
         </button>
       </div>
 
-      <div class="t3-sidebar-body ta-sidebar-body">
-        <!-- 1. Loaded Images Card -->
-        <section>
-          <div class="ta-section-head">
-            <span class="ta-section-head-title">
-              画像リスト
-              <span class="t3-badge" id="image-count">0</span>
-            </span>
-            <button type="button" class="t3-btn t3-btn-ghost t3-btn-sm hidden" id="clear-all-files-btn" title="すべての画像をクリア">すべてクリア</button>
+      <div class="t3-sidebar-body">
+        <nav class="ta-nav-section" aria-label="ポータル">
+          <div class="t3-nav-group-label">ポータル</div>
+          <div class="t3-nav-list">
+            <a href="../index.html" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="7" height="7" x="3" y="3" rx="1"/>
+                <rect width="7" height="7" x="14" y="3" rx="1"/>
+                <rect width="7" height="7" x="14" y="14" rx="1"/>
+                <rect width="7" height="7" x="3" y="14" rx="1"/>
+              </svg>
+              <span>すべてのツール</span>
+            </a>
           </div>
-          <div class="t3-card">
-            <div style="padding: 8px;">
-              <div id="drop-zone" class="t3-dropzone ta-dropzone">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
-                  <polyline points="17 8 12 3 7 8"/>
-                  <line x1="12" y1="3" x2="12" y2="15"/>
-                </svg>
-                <div class="ta-dropzone-text">
-                  画像をドロップまたは選択
-                  <span class="ta-dropzone-sub">TIFF / JPEG / PNG（複数可）</span>
-                </div>
-                <input type="file" id="file-input" accept=".tif,.tiff,.jpg,.jpeg,.png,.webp" multiple>
-              </div>
-            </div>
-            <div id="file-list-container" class="ta-file-list"></div>
+        </nav>
+
+        <nav class="ta-nav-section" aria-label="一般ツール">
+          <div class="t3-nav-group-label">一般ツール</div>
+          <div class="t3-nav-list">
+            <a href="../n-in-1-pdf/index.html" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/>
+                <path d="M14 2v4a2 2 0 0 0 2 2h4"/>
+                <path d="M8 13h8"/>
+                <path d="M8 17h5"/>
+              </svg>
+              <span>N-in-1 PDF</span>
+            </a>
+            <a href="../n-in-1-pdf/a3-index.html" class="t3-nav-item">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="18" height="14" x="3" y="5" rx="2"/>
+                <path d="M12 5v14"/>
+              </svg>
+              <span>A3拡大・見開きPDF</span>
+            </a>
           </div>
-        </section>
+        </nav>
 
-        <!-- 2. Color Classes & Live Counts -->
-        <section>
-          <div class="ta-section-head">
-            <span class="ta-section-head-title">
-              カラークラス
-              <span class="t3-badge t3-badge-accent" id="total-count-badge">合計 0</span>
-            </span>
-            <div class="t3-segmented hidden" id="stats-scope-seg" title="集計表示の対象を切替">
-              <button type="button" class="t3-seg-btn active" data-scope="active" style="height:22px;padding:0 7px;font-size:11px;">表示中</button>
-              <button type="button" class="t3-seg-btn" data-scope="all" style="height:22px;padding:0 7px;font-size:11px;">全画像</button>
-            </div>
+        <nav class="ta-nav-section" aria-label="Kon-Lab 特化">
+          <div class="t3-nav-group-label">Kon-Lab 特化</div>
+          <div class="t3-nav-list">
+            <a href="./index.html" class="t3-nav-item active" aria-current="page">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="18" height="18" x="3" y="3" rx="2"/>
+                <circle cx="9" cy="9" r="2"/>
+                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+              </svg>
+              <span>TIFF アノテーター</span>
+            </a>
           </div>
-          <div class="t3-card">
-            <div id="stats-container" class="ta-color-list"></div>
-            <div class="ta-add-color-row">
-              <label class="ta-color-picker-wrap" title="新規カラーを選択">
-                <input type="color" id="new-color-picker" value="#ff00ff">
-              </label>
-              <input type="text" id="new-color-hex" class="t3-input ta-hex-input" value="#FF00FF" maxlength="7" aria-label="カラーコード (HEX)">
-              <button type="button" id="confirm-add-color-btn" class="t3-btn t3-btn-sm">追加</button>
-            </div>
-          </div>
-        </section>
+        </nav>
+      </div>
 
-        <!-- 3. Marker Settings -->
-        <section>
-          <div class="ta-section-head">
-            <span class="ta-section-head-title">マーカー設定</span>
-          </div>
-          <div class="t3-card">
-            <div class="t3-setting-row">
-              <div class="t3-setting-label">
-                <span>操作モード</span>
-              </div>
-              <div class="t3-segmented t3-segmented-block" id="tool-mode-seg">
-                <button type="button" id="mode-annotate-btn" class="t3-seg-btn active" data-mode="annotate">配置 / 移動</button>
-                <button type="button" id="mode-delete-btn" class="t3-seg-btn" data-mode="delete">削除モード</button>
-              </div>
-            </div>
-
-            <div class="t3-setting-row">
-              <div class="ta-range-head">
-                <span class="t3-setting-label">円の半径</span>
-                <span class="ta-val-pill"><span id="radius-val">10</span> px</span>
-              </div>
-              <input type="range" id="radius-slider" class="t3-range" min="2" max="100" value="10">
-            </div>
-
-            <div class="t3-setting-row">
-              <div class="ta-range-head">
-                <span class="t3-setting-label">線の太さ</span>
-                <span class="ta-val-pill"><span id="thickness-val">2</span> px</span>
-              </div>
-              <input type="range" id="thickness-slider" class="t3-range" min="1" max="20" value="2">
-            </div>
-
-            <div class="t3-setting-row">
-              <div class="ta-range-head">
-                <span class="t3-setting-label">文字サイズ</span>
-                <span class="ta-val-pill"><span id="textsize-val">16</span> px</span>
-              </div>
-              <input type="range" id="textsize-slider" class="t3-range" min="10" max="60" value="16">
-            </div>
-
-            <div class="t3-setting-row-inline">
-              <div>
-                <div class="t3-setting-label">連番ラベルを表示</div>
-                <p class="t3-setting-desc">各色の最新マーカー横に件数を表示</p>
-              </div>
-              <label class="t3-switch">
-                <input type="checkbox" id="opt-show-labels" checked>
-                <span class="t3-switch-track"></span>
-              </label>
-            </div>
-          </div>
-        </section>
-
-        <!-- 4. Per-File Breakdown Table (shown automatically when 2+ images loaded) -->
-        <section id="multi-stats-table-container" class="hidden">
-          <div class="ta-section-head">
-            <span class="ta-section-head-title">画像別カウント内訳</span>
-          </div>
-          <div class="t3-card">
-            <div class="ta-table-wrap">
-              <table id="stats-table" class="ta-stats-table">
-                <thead></thead>
-                <tbody></tbody>
-              </table>
-            </div>
-          </div>
-        </section>
-
-        <!-- 5. Export Settings -->
-        <section>
-          <div class="ta-section-head">
-            <span class="ta-section-head-title">エクスポート</span>
-          </div>
-          <div class="t3-card">
-            <div class="t3-setting-row-inline">
-              <div>
-                <div class="t3-setting-label">画像下部に集計を表示</div>
-                <p class="t3-setting-desc">JPEG書き出し時に統計バーを付与</p>
-              </div>
-              <label class="t3-switch">
-                <input type="checkbox" id="opt-summary">
-                <span class="t3-switch-track"></span>
-              </label>
-            </div>
-
-            <div class="t3-setting-row-inline">
-              <div>
-                <div class="t3-setting-label">集計ログ (.txt) を同時出力</div>
-                <p class="t3-setting-desc">JPEGと一緒にテキスト集計を保存</p>
-              </div>
-              <label class="t3-switch">
-                <input type="checkbox" id="opt-log">
-                <span class="t3-switch-track"></span>
-              </label>
-            </div>
-
-            <div class="ta-export-actions">
-              <button type="button" id="export-btn" class="t3-btn t3-btn-primary t3-btn-block" disabled>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span>JPEG書き出し</span>
-              </button>
-              <button type="button" id="export-all-btn" class="t3-btn t3-btn-block hidden" disabled>
-                <span>全画像をJPEG一括書き出し</span>
-              </button>
-              <button type="button" id="export-csv-btn" class="t3-btn t3-btn-block" disabled>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
-                <span>CSV カウント集計エクスポート</span>
-              </button>
-            </div>
-          </div>
-        </section>
-
-        <!-- 6. Keyboard Shortcuts Hint Card -->
-        <section>
-          <div class="t3-card">
-            <details class="ta-shortcuts-details">
-              <summary>
-                <span>操作・ショートカット一覧</span>
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
-              </summary>
-              <div class="ta-shortcuts-list">
-                <div class="ta-shortcut-item">
-                  <span>カラー切替</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">1</kbd>–<kbd class="t3-kbd">9</kbd></span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>画面にフィット</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">0</kbd></span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>ズーム拡大 / 縮小</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">+</kbd> <kbd class="t3-kbd">-</kbd> / <kbd class="t3-kbd">Wheel</kbd></span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>画像パン</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">Space</kbd>+ドラッグ</span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>元に戻す / やり直し</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">Ctrl</kbd><kbd class="t3-kbd">Z</kbd> / <kbd class="t3-kbd">Y</kbd></span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>選択 / 最後の点を削除</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">Del</kbd> / <kbd class="t3-kbd">BS</kbd></span>
-                </div>
-                <div class="ta-shortcut-item">
-                  <span>近くの点を削除</span>
-                  <span class="ta-shortcut-keys"><kbd class="t3-kbd">右クリック</kbd></span>
-                </div>
-              </div>
-            </details>
-          </div>
-        </section>
+      <!-- Compact Icon-Only Sidebar Footer -->
+      <div class="t3-sidebar-icon-footer">
+        <div class="t3-sidebar-icon-group">
+          <button type="button" class="t3-icon-btn" data-t3-open-settings aria-label="設定" title="設定">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/>
+              <circle cx="12" cy="12" r="3"/>
+            </svg>
+          </button>
+          <button type="button" class="t3-icon-btn" data-t3-theme-cycle aria-label="テーマ切替" title="テーマ切替"></button>
+        </div>
+        <button type="button" class="t3-version-pill" data-t3-open-settings title="バージョン・設定">v2.1.0</button>
       </div>
     </aside>
 
-    <!-- Main Workspace -->
+    <!-- Main Area -->
     <div class="t3-main">
       <!-- Topbar -->
       <header class="t3-topbar">
@@ -258,9 +125,9 @@
           </button>
 
           <nav class="t3-breadcrumb" aria-label="パンくずリスト">
-            <a href="../index.html">Kon-Lab</a>
+            <a href="../index.html">Web Tools</a>
             <span class="t3-breadcrumb-sep">/</span>
-            <span class="t3-breadcrumb-current">TIFF Annotator</span>
+            <span class="t3-breadcrumb-current">TIFF アノテーター</span>
           </nav>
 
           <div id="active-file-badge" class="ta-file-badge hidden">
@@ -270,6 +137,14 @@
         </div>
 
         <div class="t3-topbar-right">
+          <button type="button" id="add-files-btn" class="t3-btn t3-btn-sm" title="画像ファイルを追加">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M12 5v14"/>
+              <path d="M5 12h14"/>
+            </svg>
+            <span class="ta-topbar-label-hide">画像追加</span>
+          </button>
+
           <button type="button" id="undo-btn" class="t3-icon-btn" disabled aria-label="元に戻す" title="元に戻す (Ctrl+Z)">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M3 7v6h6"/>
@@ -285,64 +160,358 @@
 
           <span class="ta-topbar-divider"></span>
 
-          <button type="button" id="topbar-csv-btn" class="t3-btn t3-btn-sm" disabled title="CSVカウント集計を書き出し">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <span class="ta-topbar-label-hide">CSV</span>
-          </button>
-
-          <button type="button" id="topbar-export-btn" class="t3-btn t3-btn-primary t3-btn-sm" disabled title="表示中の画像をJPEG書き出し">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            <span class="ta-topbar-label-hide">JPEG保存</span>
-          </button>
-
-          <span class="ta-topbar-divider"></span>
-
-          <button type="button" class="t3-icon-btn" data-t3-theme-toggle aria-label="テーマを切替" title="テーマを切替"></button>
-        </div>
-      </header>
-
-      <!-- Canvas Viewport -->
-      <main id="main-view" class="t3-dot-canvas">
-        <canvas id="main-canvas"></canvas>
-
-        <!-- Empty State -->
-        <div id="empty-state" class="ta-empty-state">
-          <div class="ta-empty-card">
-            <div class="ta-empty-icon">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-                <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
-                <circle cx="9" cy="9" r="2"/>
-                <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+          <div class="t3-header-icon-group">
+            <button type="button" class="t3-icon-btn" data-t3-popover-toggle="tiffSettingsPopover" aria-label="マーカー・出力設定" title="マーカー・出力設定">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="21" x2="14" y1="4" y2="4"/>
+                <line x1="10" x2="3" y1="4" y2="4"/>
+                <line x1="21" x2="12" y1="12" y2="12"/>
+                <line x1="8" x2="3" y1="12" y2="12"/>
+                <line x1="21" x2="16" y1="20" y2="20"/>
+                <line x1="12" x2="3" y1="20" y2="20"/>
+                <line x1="14" x2="14" y1="2" y2="6"/>
+                <line x1="8" x2="8" y1="10" y2="14"/>
+                <line x1="16" x2="16" y1="18" y2="22"/>
               </svg>
-            </div>
-            <h2 class="ta-empty-title">画像をドロップしてアノテーション開始</h2>
-            <p class="ta-empty-desc">
-              TIFF / JPEG / PNG 画像をウィンドウ内にドラッグ＆ドロップするか、下のボタンから選択してください。複数画像をまとめて読み込めます。
-            </p>
-            <button type="button" id="empty-upload-btn" class="t3-btn t3-btn-primary">
-              画像を選択する
+            </button>
+            <button type="button" class="t3-icon-btn" data-t3-drawer-toggle="tiffRightDrawer" aria-label="サイドパネルを開閉" title="サイドパネルを開閉">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <rect width="18" height="18" x="3" y="3" rx="2"/>
+                <path d="M15 3v18"/>
+              </svg>
             </button>
           </div>
         </div>
+      </header>
 
-        <!-- Bottom-left Status Pill -->
-        <div id="canvas-status-pill" class="ta-status-pill hidden">
-          <span id="status-color-dot" class="ta-status-dot"></span>
-          <span id="status-color-name"></span>
-          <span class="ta-status-sep"></span>
-          <span id="status-point-count">0 点</span>
-          <span class="ta-status-sep"></span>
-          <span id="status-coords" class="ta-status-coords">x: —, y: —</span>
+      <!-- Workspace Row: Canvas Stage + Docked Right Side Tab Drawer -->
+      <div class="t3-workspace-row">
+        <div class="t3-workspace-stage">
+          <main id="main-view" class="t3-dot-canvas">
+            <canvas id="main-canvas"></canvas>
+
+            <!-- Minimal Centered Empty State -->
+            <div id="empty-state" class="ta-empty-wrap">
+              <div class="t3-empty-canvas">
+                <div class="t3-empty-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+                    <rect width="18" height="18" x="3" y="3" rx="2" ry="2"/>
+                    <circle cx="9" cy="9" r="2"/>
+                    <path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>
+                  </svg>
+                </div>
+                <h2 class="t3-empty-title">画像を開いてアノテーション開始</h2>
+                <p class="t3-empty-desc">
+                  ウィンドウのどこへでも TIFF / PNG / JPEG 画像をドラッグ＆ドロップできます。複数枚の一括読み込みに対応しています。
+                </p>
+                <button type="button" id="empty-upload-btn" class="t3-btn t3-btn-primary">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="17 8 12 3 7 8"/>
+                    <line x1="12" y1="3" x2="12" y2="15"/>
+                  </svg>
+                  <span>画像を開く</span>
+                </button>
+              </div>
+            </div>
+
+            <!-- Bottom-Left Compact Active-Class Quick Pill Bar + Coordinates -->
+            <div id="quick-class-dock" class="ta-quick-dock hidden">
+              <div id="quick-class-pills" class="ta-quick-pills" role="group" aria-label="アクティブクラス切替"></div>
+              <div class="ta-coords-pill">
+                <span id="status-point-count">0 点</span>
+                <span class="ta-status-sep"></span>
+                <span id="status-coords" class="ta-status-coords">x: —, y: —</span>
+              </div>
+            </div>
+
+            <!-- Bottom-Right Floating Zoom Bar -->
+            <div class="t3-zoom-bar ta-zoom-float" id="zoom-bar">
+              <button type="button" id="zoom-out-btn" aria-label="縮小" title="縮小 (-)">−</button>
+              <span id="zoom-val" class="t3-zoom-val">100%</span>
+              <button type="button" id="zoom-in-btn" aria-label="拡大" title="拡大 (+)">+</button>
+              <button type="button" id="zoom-fit-btn" title="画面にフィット (0)">フィット</button>
+            </div>
+          </main>
         </div>
 
-        <!-- Bottom-right Floating Zoom Bar -->
-        <div class="t3-zoom-bar ta-zoom-float" id="zoom-bar">
-          <button type="button" id="zoom-out-btn" aria-label="縮小" title="縮小 (-)">−</button>
-          <span id="zoom-val" class="t3-zoom-val">100%</span>
-          <button type="button" id="zoom-in-btn" aria-label="拡大" title="拡大 (+)">+</button>
-          <button type="button" id="zoom-fit-btn" title="画面にフィット (0)">フィット</button>
+        <!-- Docked Right Side Tab Drawer -->
+        <aside id="tiffRightDrawer" class="t3-right-drawer" aria-label="インスペクタパネル">
+          <div class="t3-right-drawer-head">
+            <div class="t3-segmented t3-segmented-block" data-t3-tabs role="tablist" aria-label="パネルタブ">
+              <button type="button" class="t3-seg-btn active" data-tab-target="tabImages" role="tab">
+                <span>画像</span>
+                <span id="tab-image-count" class="ta-tab-count">0</span>
+              </button>
+              <button type="button" class="t3-seg-btn" data-tab-target="tabStats" role="tab">
+                <span>統計</span>
+              </button>
+              <button type="button" class="t3-seg-btn" data-tab-target="tabClasses" role="tab">
+                <span>クラス</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="t3-right-drawer-body">
+            <!-- Tab 1: Images -->
+            <section id="tabImages" class="t3-tab-pane active" aria-label="読み込み画像一覧">
+              <div class="ta-pane-head">
+                <span class="ta-pane-title">読み込み済み画像 <span class="t3-badge" id="image-count">0</span></span>
+                <div class="ta-pane-actions">
+                  <button type="button" class="t3-btn t3-btn-sm" id="drawer-add-files-btn">追加</button>
+                  <button type="button" class="t3-btn t3-btn-ghost t3-btn-sm hidden" id="clear-all-files-btn" title="すべての画像をクリア">全クリア</button>
+                </div>
+              </div>
+              <div id="file-list-empty" class="ta-pane-empty">
+                まだ画像が読み込まれていません。ドラッグ＆ドロップまたは「追加」から選択してください。
+              </div>
+              <div id="file-list-container" class="ta-file-list"></div>
+            </section>
+
+            <!-- Tab 2: Statistics -->
+            <section id="tabStats" class="t3-tab-pane" aria-label="カウント統計">
+              <div class="t3-card">
+                <div class="ta-stats-card-head">
+                  <span class="ta-stats-card-title">現在の画像</span>
+                  <span class="t3-badge t3-badge-accent" id="stats-current-total">合計 0</span>
+                </div>
+                <div id="stats-current-container" class="ta-stats-bars"></div>
+              </div>
+
+              <div class="t3-card">
+                <div class="ta-stats-card-head">
+                  <span class="ta-stats-card-title">全画像の合計</span>
+                  <span class="t3-badge" id="stats-all-total">合計 0</span>
+                </div>
+                <div id="stats-all-container" class="ta-stats-bars"></div>
+              </div>
+
+              <div id="multi-stats-table-container" class="t3-card hidden">
+                <div class="ta-stats-card-head">
+                  <span class="ta-stats-card-title">画像別内訳</span>
+                </div>
+                <div class="ta-table-wrap">
+                  <table id="stats-table" class="ta-stats-table">
+                    <thead></thead>
+                    <tbody></tbody>
+                  </table>
+                </div>
+              </div>
+
+              <div class="ta-stats-export-bar">
+                <button type="button" id="stats-export-csv-btn" class="t3-btn t3-btn-block" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+                    <polyline points="14 2 14 8 20 8"/>
+                    <line x1="8" y1="13" x2="16" y2="13"/>
+                    <line x1="8" y1="17" x2="16" y2="17"/>
+                  </svg>
+                  <span>CSV出力</span>
+                </button>
+                <button type="button" id="stats-export-jpg-btn" class="t3-btn t3-btn-primary t3-btn-block" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+                    <polyline points="7 10 12 15 17 10"/>
+                    <line x1="12" y1="15" x2="12" y2="3"/>
+                  </svg>
+                  <span>JPEG出力</span>
+                </button>
+              </div>
+            </section>
+
+            <!-- Tab 3: Color Class Manager -->
+            <section id="tabClasses" class="t3-tab-pane" aria-label="カラークラス管理">
+              <div class="ta-pane-head">
+                <span class="ta-pane-title">カラークラス <span class="t3-badge" id="class-count-badge">5 / 15</span></span>
+                <button type="button" id="reset-classes-btn" class="t3-btn t3-btn-ghost t3-btn-sm" title="既定の色と名前に戻す">既定色に戻す</button>
+              </div>
+
+              <div class="t3-card">
+                <div id="class-list-container" class="ta-class-list"></div>
+              </div>
+
+              <div class="t3-card">
+                <div class="ta-add-class-head">新規クラスを追加</div>
+                <div class="ta-add-class-body">
+                  <div class="ta-add-class-row">
+                    <label class="ta-color-picker-wrap" title="カラーを選択">
+                      <input type="color" id="new-color-picker" value="#a855f7">
+                    </label>
+                    <input type="text" id="new-class-name" class="t3-input ta-class-name-input" placeholder="クラス名（省略可）" maxlength="32" aria-label="新規クラス名">
+                    <button type="button" id="confirm-add-color-btn" class="t3-btn t3-btn-primary t3-btn-sm">追加</button>
+                  </div>
+                  <div id="new-class-presets" class="ta-preset-swatches" aria-label="プリセットカラー"></div>
+                </div>
+              </div>
+
+              <div class="t3-card">
+                <details class="ta-shortcuts-details">
+                  <summary>
+                    <span>ショートカット一覧</span>
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                  </summary>
+                  <div class="ta-shortcuts-list">
+                    <div class="ta-shortcut-item">
+                      <span>クラス切替</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">1</kbd>–<kbd class="t3-kbd">9</kbd></span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>フィット表示</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">0</kbd></span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>ズーム拡大 / 縮小</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">+</kbd><kbd class="t3-kbd">-</kbd></span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>画像パン</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">Space</kbd>+ドラッグ</span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>マーカー削除</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">右クリック</kbd> / <kbd class="t3-kbd">Shift</kbd>+クリック</span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>元に戻す / やり直し</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">Ctrl</kbd><kbd class="t3-kbd">Z</kbd> / <kbd class="t3-kbd">Y</kbd></span>
+                    </div>
+                    <div class="ta-shortcut-item">
+                      <span>選択 / 最後の点を削除</span>
+                      <span class="ta-shortcut-keys"><kbd class="t3-kbd">Del</kbd> / <kbd class="t3-kbd">BS</kbd></span>
+                    </div>
+                  </div>
+                </details>
+              </div>
+            </section>
+          </div>
+        </aside>
+      </div>
+    </div>
+  </div>
+
+  <!-- Compact Floating Settings Popover (Top-Right T3 Parameter Form) -->
+  <div id="tiffSettingsPopover" class="t3-floating-popover" role="dialog" aria-label="マーカー・出力設定">
+    <div class="t3-popover-head">
+      <span class="t3-popover-title">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="21" x2="14" y1="4" y2="4"/>
+          <line x1="10" x2="3" y1="4" y2="4"/>
+          <line x1="21" x2="12" y1="12" y2="12"/>
+          <line x1="8" x2="3" y1="12" y2="12"/>
+          <line x1="21" x2="16" y1="20" y2="20"/>
+          <line x1="12" x2="3" y1="20" y2="20"/>
+          <line x1="14" x2="14" y1="2" y2="6"/>
+          <line x1="8" x2="8" y1="10" y2="14"/>
+          <line x1="16" x2="16" y1="18" y2="22"/>
+        </svg>
+        <span>マーカー・出力設定</span>
+      </span>
+      <button type="button" class="t3-icon-btn" data-t3-popover-close aria-label="閉じる">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+      </button>
+    </div>
+
+    <div class="t3-popover-body">
+      <div class="t3-pop-section">
+        <div class="t3-pop-section-label">マーカー表示</div>
+
+        <div class="t3-pop-row">
+          <label for="radius-input" class="t3-pop-row-label">マーカー半径</label>
+          <div class="t3-stepper-wrap">
+            <div class="t3-stepper">
+              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="半径を減らす">−</button>
+              <input type="number" id="radius-input" value="10" min="2" max="100" step="1">
+              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="半径を増やす">+</button>
+            </div>
+            <span class="t3-stepper-unit">px</span>
+          </div>
         </div>
-      </main>
+
+        <div class="t3-pop-row">
+          <label for="thickness-input" class="t3-pop-row-label">線の太さ</label>
+          <div class="t3-stepper-wrap">
+            <div class="t3-stepper">
+              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="線の太さを減らす">−</button>
+              <input type="number" id="thickness-input" value="2" min="1" max="20" step="1">
+              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="線の太さを増やす">+</button>
+            </div>
+            <span class="t3-stepper-unit">px</span>
+          </div>
+        </div>
+
+        <div class="t3-pop-row">
+          <label for="opacity-input" class="t3-pop-row-label">不透明度</label>
+          <div class="t3-stepper-wrap">
+            <div class="t3-stepper">
+              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="不透明度を下げる">−</button>
+              <input type="number" id="opacity-input" value="100" min="10" max="100" step="5">
+              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="不透明度を上げる">+</button>
+            </div>
+            <span class="t3-stepper-unit">%</span>
+          </div>
+        </div>
+
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">番号・ラベル表示</span>
+          <label class="t3-switch">
+            <input type="checkbox" id="opt-show-labels" checked>
+            <span class="t3-switch-track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="t3-pop-section">
+        <div class="t3-pop-section-label">書き出し設定</div>
+
+        <div class="t3-pop-row">
+          <label for="jpeg-quality-input" class="t3-pop-row-label">JPEG 品質</label>
+          <div class="t3-stepper-wrap">
+            <div class="t3-stepper">
+              <button type="button" class="t3-stepper-btn" data-step="-1" aria-label="JPEG品質を下げる">−</button>
+              <input type="number" id="jpeg-quality-input" value="95" min="50" max="100" step="5">
+              <button type="button" class="t3-stepper-btn" data-step="1" aria-label="JPEG品質を上げる">+</button>
+            </div>
+            <span class="t3-stepper-unit">%</span>
+          </div>
+        </div>
+
+        <div class="t3-pop-row">
+          <span class="t3-pop-row-label">画像下部に集計バー</span>
+          <label class="t3-switch">
+            <input type="checkbox" id="opt-summary">
+            <span class="t3-switch-track"></span>
+          </label>
+        </div>
+      </div>
+
+      <div class="t3-pop-section">
+        <div class="t3-pop-section-label">クイックアクション</div>
+
+        <button type="button" id="pop-fit-btn" class="t3-pop-action-row">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 3h6v6"/><path d="M9 21H3v-6"/><path d="M21 3l-7 7"/><path d="M3 21l7-7"/></svg>
+          <span>フィット表示</span>
+        </button>
+
+        <button type="button" id="pop-clear-markers-btn" class="t3-pop-action-row danger">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
+          <span>現画像のマーカー全消去</span>
+        </button>
+
+        <button type="button" id="pop-export-btn" class="t3-pop-action-row">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>JPEG出力（現画像）</span>
+        </button>
+
+        <button type="button" id="pop-export-all-btn" class="t3-pop-action-row">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+          <span>JPEG一括出力</span>
+        </button>
+
+        <button type="button" id="pop-export-csv-btn" class="t3-pop-action-row">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
+          <span>CSV出力</span>
+        </button>
+      </div>
     </div>
   </div>
 

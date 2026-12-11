@@ -1,15 +1,30 @@
 /**
- * Kon-Lab Unified T3 UI Runtime Helpers
+ * Web Tools Unified T3 UI Runtime v2.0.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
- * - Toast notifications
- * - Number stepper binding
- * - Sidebar toggle (desktop collapse + mobile drawer)
+ * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
+ * - Compact floating tool settings popover (`data-t3-popover-toggle`)
+ * - Docked right side tab drawer (`data-t3-drawer-toggle` + `data-t3-tabs`)
+ * - Built-in T3 Settings Modal (theme, IndexedDB cache management, sidebar reset, version & copyright)
+ * - IndexedDB + LRU memory cache (`KonLabT3.Cache`, `KonLabT3.createLRUMap`)
+ * - Toast notifications, number steppers, full-window drag & drop overlay
  */
 (function (global) {
   'use strict';
 
+  const SUITE_VERSION = '2.0.0';
+  const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
+  const SIDEBAR_W_KEY = 't3-sidebar-width';
+  const RIGHT_DRAWER_W_KEY = 't3-right-drawer-width';
+  const CACHE_ENABLED_KEY = 't3-cache-enabled';
 
+  const SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
+  const MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+  const MONITOR_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>';
+
+  /* ========================================================================
+     Theme Management
+     ======================================================================== */
   function resolveTheme(mode) {
     if (mode === 'light' || mode === 'dark') return mode;
     return global.matchMedia && global.matchMedia('(prefers-color-scheme: dark)').matches
@@ -48,8 +63,14 @@
     return setTheme(current === 'dark' ? 'light' : 'dark');
   }
 
-  const SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>';
-  const MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>';
+  function cycleTheme() {
+    const mode = getSavedThemeMode();
+    const next = mode === 'light' ? 'dark' : mode === 'dark' ? 'system' : 'light';
+    setTheme(next);
+    const labels = { light: 'ライト', dark: 'ダーク', system: 'システム連動' };
+    showToast(`テーマ: ${labels[next]}`, 'info', 1600);
+    return next;
+  }
 
   function updateThemeButtons(resolved, mode) {
     document.querySelectorAll('[data-t3-theme-toggle]').forEach((btn) => {
@@ -57,10 +78,15 @@
       btn.setAttribute('title', resolved === 'dark' ? 'ライトモードに切替' : 'ダークモードに切替');
       const iconHost = btn.querySelector('[data-theme-icon]') || btn;
       iconHost.innerHTML = resolved === 'dark' ? SUN_SVG : MOON_SVG;
-      const labelHost = btn.querySelector('[data-theme-label]');
-      if (labelHost) {
-        labelHost.textContent = resolved === 'dark' ? 'ライト' : 'ダーク';
-      }
+    });
+    document.querySelectorAll('[data-t3-theme-cycle]').forEach((btn) => {
+      const tip = mode === 'light' ? 'テーマ: ライト（クリックでダーク）'
+        : mode === 'dark' ? 'テーマ: ダーク（クリックで自動）'
+        : 'テーマ: 自動（クリックでライト）';
+      btn.setAttribute('aria-label', tip);
+      btn.setAttribute('title', tip);
+      const iconHost = btn.querySelector('[data-theme-icon]') || btn;
+      iconHost.innerHTML = mode === 'light' ? SUN_SVG : mode === 'dark' ? MOON_SVG : MONITOR_SVG;
     });
     document.querySelectorAll('[data-t3-theme-seg]').forEach((seg) => {
       seg.querySelectorAll('[data-theme-val]').forEach((el) => {
@@ -79,9 +105,12 @@
       if (mq.addEventListener) mq.addEventListener('change', onChange);
     }
     document.addEventListener('click', (e) => {
-      const toggleBtn = e.target.closest('[data-t3-theme-toggle]');
-      if (toggleBtn) {
+      if (e.target.closest('[data-t3-theme-toggle]')) {
         toggleTheme();
+        return;
+      }
+      if (e.target.closest('[data-t3-theme-cycle]')) {
+        cycleTheme();
         return;
       }
       const segBtn = e.target.closest('[data-t3-theme-seg] [data-theme-val]');
@@ -91,6 +120,245 @@
     });
   }
 
+  /* ========================================================================
+     IndexedDB + LRU Memory Cache
+     ======================================================================== */
+  const IDB_NAME = 'webtools-cache-v1';
+  const IDB_STORE = 'entries';
+  const MAX_CACHE_BYTES = 80 * 1024 * 1024; // 80 MB soft cap
+
+  function isCacheEnabled() {
+    try {
+      const v = localStorage.getItem(CACHE_ENABLED_KEY);
+      return v === null ? true : v === '1';
+    } catch (_) {
+      return true;
+    }
+  }
+
+  function setCacheEnabled(enabled) {
+    try {
+      localStorage.setItem(CACHE_ENABLED_KEY, enabled ? '1' : '0');
+    } catch (_) {
+      // ignore
+    }
+    document.dispatchEvent(new CustomEvent('konlab:cachetoggle', { detail: { enabled: !!enabled } }));
+  }
+
+  let dbPromise = null;
+  function openDB() {
+    if (dbPromise) return dbPromise;
+    if (!global.indexedDB) return Promise.resolve(null);
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = global.indexedDB.open(IDB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(IDB_STORE)) {
+            db.createObjectStore(IDB_STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => resolve(null);
+      } catch (_) {
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+
+  function estimateSize(value) {
+    if (value == null) return 0;
+    if (value instanceof Blob) return value.size;
+    if (value instanceof ArrayBuffer) return value.byteLength;
+    if (ArrayBuffer.isView(value)) return value.byteLength;
+    try {
+      return new Blob([JSON.stringify(value)]).size;
+    } catch (_) {
+      return 1024;
+    }
+  }
+
+  const Cache = {
+    isEnabled: isCacheEnabled,
+    setEnabled: setCacheEnabled,
+
+    async get(key) {
+      if (!isCacheEnabled()) return null;
+      const db = await openDB();
+      if (!db) return null;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).get(key);
+          req.onsuccess = () => resolve(req.result ? req.result.value : null);
+          req.onerror = () => resolve(null);
+        } catch (_) {
+          resolve(null);
+        }
+      });
+    },
+
+    async set(key, value, opts = {}) {
+      if (!isCacheEnabled()) return false;
+      const db = await openDB();
+      if (!db) return false;
+      const size = typeof opts.sizeBytes === 'number' ? opts.sizeBytes : estimateSize(value);
+      if (size > MAX_CACHE_BYTES) return false;
+      const record = { key, value, size, updatedAt: Date.now() };
+      const ok = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).put(record);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+      if (ok) await Cache._evictIfNeeded();
+      return ok;
+    },
+
+    async del(key) {
+      const db = await openDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).delete(key);
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+    },
+
+    async clear() {
+      const db = await openDB();
+      if (!db) return false;
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          tx.objectStore(IDB_STORE).clear();
+          tx.oncomplete = () => resolve(true);
+          tx.onerror = () => resolve(false);
+        } catch (_) {
+          resolve(false);
+        }
+      });
+    },
+
+    async getStats() {
+      const db = await openDB();
+      if (!db) return { count: 0, totalBytes: 0 };
+      return new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).getAll();
+          req.onsuccess = () => {
+            const rows = req.result || [];
+            const totalBytes = rows.reduce((s, r) => s + (r.size || 0), 0);
+            resolve({ count: rows.length, totalBytes });
+          };
+          req.onerror = () => resolve({ count: 0, totalBytes: 0 });
+        } catch (_) {
+          resolve({ count: 0, totalBytes: 0 });
+        }
+      });
+    },
+
+    async _evictIfNeeded() {
+      const db = await openDB();
+      if (!db) return;
+      const rows = await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readonly');
+          const req = tx.objectStore(IDB_STORE).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => resolve([]);
+        } catch (_) {
+          resolve([]);
+        }
+      });
+      let total = rows.reduce((s, r) => s + (r.size || 0), 0);
+      if (total <= MAX_CACHE_BYTES) return;
+      rows.sort((a, b) => (a.updatedAt || 0) - (b.updatedAt || 0));
+      const toDelete = [];
+      for (const r of rows) {
+        if (total <= MAX_CACHE_BYTES * 0.8) break;
+        toDelete.push(r.key);
+        total -= r.size || 0;
+      }
+      if (!toDelete.length) return;
+      await new Promise((resolve) => {
+        try {
+          const tx = db.transaction(IDB_STORE, 'readwrite');
+          const store = tx.objectStore(IDB_STORE);
+          toDelete.forEach((k) => store.delete(k));
+          tx.oncomplete = () => resolve();
+          tx.onerror = () => resolve();
+        } catch (_) {
+          resolve();
+        }
+      });
+    }
+  };
+
+  function createLRUMap(maxEntries = 32, onEvict = null) {
+    const map = new Map();
+    return {
+      get(key) {
+        if (!map.has(key)) return undefined;
+        const val = map.get(key);
+        map.delete(key);
+        map.set(key, val);
+        return val;
+      },
+      set(key, val) {
+        if (map.has(key)) {
+          map.delete(key);
+        } else if (map.size >= maxEntries) {
+          const oldestKey = map.keys().next().value;
+          const oldestVal = map.get(oldestKey);
+          map.delete(oldestKey);
+          if (typeof onEvict === 'function') onEvict(oldestKey, oldestVal);
+        }
+        map.set(key, val);
+      },
+      has(key) {
+        return map.has(key);
+      },
+      delete(key) {
+        if (!map.has(key)) return false;
+        const val = map.get(key);
+        const ok = map.delete(key);
+        if (ok && typeof onEvict === 'function') onEvict(key, val);
+        return ok;
+      },
+      clear() {
+        if (typeof onEvict === 'function') {
+          map.forEach((v, k) => onEvict(k, v));
+        }
+        map.clear();
+      },
+      get size() {
+        return map.size;
+      }
+    };
+  }
+
+  function formatBytes(bytes) {
+    if (!bytes || bytes <= 0) return '0 B';
+    if (bytes < 1024) return `${bytes} B`;
+    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  }
+
+  /* ========================================================================
+     Toasts & Steppers
+     ======================================================================== */
   function showToast(message, type = 'info', duration = 2600) {
     let container = document.querySelector('.t3-toast-container');
     if (!container) {
@@ -145,9 +413,104 @@
     });
   }
 
-  function initSidebarToggle() {
+  /* ========================================================================
+     Sidebar Toggle + Drag Resize
+     ======================================================================== */
+  function setSidebarWidth(px) {
+    const clamped = Math.min(400, Math.max(192, Math.round(px)));
+    document.documentElement.style.setProperty('--t3-sidebar-w', `${clamped}px`);
+    try {
+      localStorage.setItem(SIDEBAR_W_KEY, String(clamped));
+    } catch (_) {
+      // ignore
+    }
+    global.dispatchEvent(new Event('resize'));
+  }
+
+  function resetSidebarWidth() {
+    document.documentElement.style.setProperty('--t3-sidebar-w', '248px');
+    try {
+      localStorage.removeItem(SIDEBAR_W_KEY);
+    } catch (_) {
+      // ignore
+    }
+    const sidebar = document.querySelector('.t3-sidebar');
+    if (sidebar) sidebar.classList.remove('collapsed');
+    global.dispatchEvent(new Event('resize'));
+  }
+
+  function initSidebarToggleAndResize() {
     const sidebar = document.querySelector('.t3-sidebar');
     if (!sidebar) return;
+
+    // Restore saved width
+    try {
+      const saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10);
+      if (Number.isFinite(saved) && saved >= 192 && saved <= 400) {
+        document.documentElement.style.setProperty('--t3-sidebar-w', `${saved}px`);
+      }
+    } catch (_) {
+      // ignore
+    }
+
+    // Add drag resizer handle
+    let resizer = sidebar.querySelector('.t3-sidebar-resizer');
+    if (!resizer) {
+      resizer = document.createElement('div');
+      resizer.className = 't3-sidebar-resizer';
+      resizer.setAttribute('role', 'separator');
+      resizer.setAttribute('aria-orientation', 'vertical');
+      resizer.setAttribute('title', 'ドラッグで幅を変更（ダブルクリックでリセット）');
+      sidebar.appendChild(resizer);
+    }
+
+    let dragging = false;
+    let startX = 0;
+    let startW = 248;
+
+    resizer.addEventListener('pointerdown', (e) => {
+      if (global.innerWidth <= 860) return;
+      dragging = true;
+      startX = e.clientX;
+      startW = sidebar.getBoundingClientRect().width;
+      sidebar.classList.add('resizing');
+      document.body.style.cursor = 'col-resize';
+      resizer.setPointerCapture(e.pointerId);
+      e.preventDefault();
+    });
+
+    resizer.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const nextW = startW + (e.clientX - startX);
+      if (nextW < 130) {
+        sidebar.classList.add('collapsed');
+        return;
+      }
+      sidebar.classList.remove('collapsed');
+      const clamped = Math.min(400, Math.max(192, Math.round(nextW)));
+      document.documentElement.style.setProperty('--t3-sidebar-w', `${clamped}px`);
+    });
+
+    const endDrag = () => {
+      if (!dragging) return;
+      dragging = false;
+      sidebar.classList.remove('resizing');
+      document.body.style.cursor = '';
+      if (!sidebar.classList.contains('collapsed')) {
+        const w = Math.round(sidebar.getBoundingClientRect().width);
+        if (w >= 192 && w <= 400) setSidebarWidth(w);
+      } else {
+        global.dispatchEvent(new Event('resize'));
+      }
+    };
+
+    resizer.addEventListener('pointerup', endDrag);
+    resizer.addEventListener('pointercancel', endDrag);
+    resizer.addEventListener('dblclick', () => {
+      resetSidebarWidth();
+      showToast('サイドバー幅をリセットしました', 'info', 1600);
+    });
+
     let backdrop = document.querySelector('.t3-sidebar-backdrop');
     if (!backdrop) {
       backdrop = document.createElement('div');
@@ -176,6 +539,301 @@
     backdrop.addEventListener('click', closeMobile);
   }
 
+  /* ========================================================================
+     Floating Settings Popover & Docked Right Side Tab Drawer
+     ======================================================================== */
+  function initPopoversAndDrawers() {
+    // Restore saved right drawer width
+    try {
+      const saved = parseInt(localStorage.getItem(RIGHT_DRAWER_W_KEY) || '', 10);
+      if (Number.isFinite(saved) && saved >= 240 && saved <= 440) {
+        document.documentElement.style.setProperty('--t3-right-drawer-w', `${saved}px`);
+      }
+    } catch (_) {
+      // ignore
+    }
+
+    // Popover toggles
+    document.querySelectorAll('[data-t3-popover-toggle]').forEach((btn) => {
+      const targetId = btn.getAttribute('data-t3-popover-toggle');
+      const pop = document.getElementById(targetId);
+      if (!pop) return;
+      const syncBtn = () => {
+        const isOpen = pop.classList.contains('open');
+        btn.classList.toggle('active', isOpen);
+        btn.setAttribute('aria-expanded', String(isOpen));
+      };
+      syncBtn();
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        pop.classList.toggle('open');
+        syncBtn();
+      });
+      pop.querySelectorAll('[data-t3-popover-close]').forEach((closeBtn) => {
+        closeBtn.addEventListener('click', () => {
+          pop.classList.remove('open');
+          syncBtn();
+        });
+      });
+    });
+
+    // Right drawer toggles & resizers
+    document.querySelectorAll('[data-t3-drawer-toggle]').forEach((btn) => {
+      const targetId = btn.getAttribute('data-t3-drawer-toggle');
+      const drawer = document.getElementById(targetId);
+      if (!drawer) return;
+      const syncBtn = () => {
+        const isOpen = !drawer.classList.contains('collapsed');
+        btn.classList.toggle('active', isOpen);
+        btn.setAttribute('aria-expanded', String(isOpen));
+      };
+      syncBtn();
+      btn.addEventListener('click', () => {
+        drawer.classList.toggle('collapsed');
+        syncBtn();
+        global.dispatchEvent(new Event('resize'));
+      });
+      drawer.querySelectorAll('[data-t3-drawer-close]').forEach((closeBtn) => {
+        closeBtn.addEventListener('click', () => {
+          drawer.classList.add('collapsed');
+          syncBtn();
+          global.dispatchEvent(new Event('resize'));
+        });
+      });
+
+      // Right drawer left-edge resizer
+      let resizer = drawer.querySelector('.t3-right-drawer-resizer');
+      if (!resizer) {
+        resizer = document.createElement('div');
+        resizer.className = 't3-right-drawer-resizer';
+        resizer.setAttribute('title', 'ドラッグでパネル幅を変更');
+        drawer.appendChild(resizer);
+      }
+      let dragging = false;
+      let startX = 0;
+      let startW = 304;
+      resizer.addEventListener('pointerdown', (e) => {
+        if (global.innerWidth <= 960) return;
+        dragging = true;
+        startX = e.clientX;
+        startW = drawer.getBoundingClientRect().width;
+        drawer.classList.add('resizing');
+        document.body.style.cursor = 'col-resize';
+        resizer.setPointerCapture(e.pointerId);
+        e.preventDefault();
+      });
+      resizer.addEventListener('pointermove', (e) => {
+        if (!dragging) return;
+        const nextW = Math.min(440, Math.max(240, Math.round(startW + (startX - e.clientX))));
+        document.documentElement.style.setProperty('--t3-right-drawer-w', `${nextW}px`);
+      });
+      const stopDrag = () => {
+        if (!dragging) return;
+        dragging = false;
+        drawer.classList.remove('resizing');
+        document.body.style.cursor = '';
+        const w = Math.round(drawer.getBoundingClientRect().width);
+        try {
+          localStorage.setItem(RIGHT_DRAWER_W_KEY, String(w));
+        } catch (_) {
+          // ignore
+        }
+        global.dispatchEvent(new Event('resize'));
+      };
+      resizer.addEventListener('pointerup', stopDrag);
+      resizer.addEventListener('pointercancel', stopDrag);
+    });
+
+    // Segmented tab switching inside drawers
+    document.querySelectorAll('[data-t3-tabs]').forEach((tabBar) => {
+      const container = tabBar.closest('.t3-right-drawer') || document;
+      tabBar.querySelectorAll('[data-tab-target]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          const targetId = btn.getAttribute('data-tab-target');
+          tabBar.querySelectorAll('[data-tab-target]').forEach((b) => b.classList.toggle('active', b === btn));
+          container.querySelectorAll('.t3-tab-pane').forEach((pane) => {
+            pane.classList.toggle('active', pane.id === targetId);
+          });
+        });
+      });
+    });
+
+    // Close popovers on Esc
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        document.querySelectorAll('.t3-floating-popover.open').forEach((pop) => {
+          pop.classList.remove('open');
+          const btn = document.querySelector(`[data-t3-popover-toggle="${pop.id}"]`);
+          if (btn) {
+            btn.classList.remove('active');
+            btn.setAttribute('aria-expanded', 'false');
+          }
+        });
+        const modal = document.getElementById('t3GlobalSettingsModal');
+        if (modal && modal.classList.contains('open')) {
+          modal.classList.remove('open');
+        }
+      }
+    });
+  }
+
+  /* ========================================================================
+     Built-in Global T3 Settings Modal
+     ======================================================================== */
+  function ensureSettingsModal() {
+    let backdrop = document.getElementById('t3GlobalSettingsModal');
+    if (backdrop) return backdrop;
+
+    const appName = document.body.dataset.appName || 'Web Tools';
+    const appVer = document.body.dataset.appVersion || SUITE_VERSION;
+
+    backdrop = document.createElement('div');
+    backdrop.id = 't3GlobalSettingsModal';
+    backdrop.className = 't3-modal-backdrop';
+    backdrop.innerHTML = `
+      <div class="t3-modal" role="dialog" aria-modal="true" aria-labelledby="t3SettingsModalTitle">
+        <div class="t3-modal-head">
+          <h2 class="t3-modal-title" id="t3SettingsModalTitle">設定</h2>
+          <button type="button" class="t3-icon-btn" data-t3-close-settings aria-label="閉じる">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
+          </button>
+        </div>
+        <div class="t3-modal-body">
+          <div class="t3-card">
+            <div class="t3-row">
+              <div class="t3-row-info">
+                <div class="t3-row-title">外観テーマ</div>
+                <div class="t3-row-desc">ライト・ダーク・システム連動を切り替えます</div>
+              </div>
+              <div class="t3-row-ctrl">
+                <div class="t3-seg" data-t3-theme-seg>
+                  <button type="button" data-theme-val="light">ライト</button>
+                  <button type="button" data-theme-val="dark">ダーク</button>
+                  <button type="button" data-theme-val="system">自動</button>
+                </div>
+              </div>
+            </div>
+            <div class="t3-row">
+              <div class="t3-row-info">
+                <div class="t3-row-title">サイドバー幅</div>
+                <div class="t3-row-desc">ドラッグで変更した幅を既定値（248px）に戻します</div>
+              </div>
+              <div class="t3-row-ctrl">
+                <button type="button" class="t3-btn t3-btn-sm" id="t3ResetSidebarBtn">リセット</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="t3-card">
+            <div class="t3-row">
+              <div class="t3-row-info">
+                <div class="t3-row-title">ローカルキャッシュ保管</div>
+                <div class="t3-row-desc">作業中の設定・セッションを IndexedDB に自動保存して高速復元します</div>
+              </div>
+              <div class="t3-row-ctrl">
+                <label class="t3-switch">
+                  <input type="checkbox" id="t3CacheEnabledToggle">
+                  <span class="t3-switch-track"></span>
+                </label>
+              </div>
+            </div>
+            <div class="t3-row">
+              <div class="t3-row-info">
+                <div class="t3-row-title">キャッシュ使用量</div>
+                <div class="t3-row-desc" id="t3CacheStatsText">計測中...</div>
+              </div>
+              <div class="t3-row-ctrl">
+                <button type="button" class="t3-btn t3-btn-sm t3-btn-danger" id="t3ClearCacheBtn">クリア</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="t3-card">
+            <div class="t3-row">
+              <div class="t3-row-info">
+                <div class="t3-row-title">バージョン</div>
+                <div class="t3-row-desc">${appName}</div>
+              </div>
+              <div class="t3-row-ctrl">
+                <span class="t3-badge">v${appVer}</span>
+                <span class="t3-badge t3-badge-accent">Suite v${SUITE_VERSION}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="t3-modal-foot">
+          <span class="t3-copyright">${COPYRIGHT}</span>
+          <button type="button" class="t3-btn t3-btn-sm" data-t3-close-settings>閉じる</button>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(backdrop);
+
+    backdrop.addEventListener('click', (e) => {
+      if (e.target === backdrop || e.target.closest('[data-t3-close-settings]')) {
+        backdrop.classList.remove('open');
+      }
+    });
+
+    const resetBtn = backdrop.querySelector('#t3ResetSidebarBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', () => {
+        resetSidebarWidth();
+        showToast('サイドバー幅をリセットしました', 'info', 1800);
+      });
+    }
+
+    const cacheToggle = backdrop.querySelector('#t3CacheEnabledToggle');
+    if (cacheToggle) {
+      cacheToggle.checked = isCacheEnabled();
+      cacheToggle.addEventListener('change', () => {
+        setCacheEnabled(cacheToggle.checked);
+        showToast(cacheToggle.checked ? 'キャッシュ保管を有効化しました' : 'キャッシュ保管を無効化しました', 'info');
+      });
+    }
+
+    const clearBtn = backdrop.querySelector('#t3ClearCacheBtn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', async () => {
+        await Cache.clear();
+        await refreshCacheStats();
+        showToast('ローカルキャッシュをクリアしました', 'success');
+      });
+    }
+
+    updateThemeButtons(
+      document.documentElement.getAttribute('data-theme') || resolveTheme(getSavedThemeMode()),
+      getSavedThemeMode()
+    );
+    return backdrop;
+  }
+
+  async function refreshCacheStats() {
+    const el = document.getElementById('t3CacheStatsText');
+    if (!el) return;
+    const stats = await Cache.getStats();
+    el.textContent = `${stats.count} 件 · ${formatBytes(stats.totalBytes)} / 80 MB`;
+  }
+
+  async function openSettingsModal() {
+    const backdrop = ensureSettingsModal();
+    const toggle = backdrop.querySelector('#t3CacheEnabledToggle');
+    if (toggle) toggle.checked = isCacheEnabled();
+    backdrop.classList.add('open');
+    await refreshCacheStats();
+  }
+
+  function initSettingsTriggers() {
+    document.addEventListener('click', (e) => {
+      if (e.target.closest('[data-t3-open-settings]')) {
+        openSettingsModal();
+      }
+    });
+  }
+
+  /* ========================================================================
+     Full-Window Drag & Drop Overlay
+     ======================================================================== */
   function initWindowDropOverlay(onDropFiles) {
     let overlay = document.querySelector('.t3-drop-overlay');
     if (!overlay) {
@@ -218,7 +876,9 @@
   function boot() {
     initTheme();
     initSteppers();
-    initSidebarToggle();
+    initSidebarToggleAndResize();
+    initPopoversAndDrawers();
+    initSettingsTriggers();
   }
 
   if (document.readyState === 'loading') {
@@ -228,12 +888,21 @@
   }
 
   global.KonLabT3 = {
+    VERSION: SUITE_VERSION,
+    COPYRIGHT,
     applyTheme,
     setTheme,
     toggleTheme,
+    cycleTheme,
     getSavedThemeMode,
     showToast,
     initSteppers,
-    initWindowDropOverlay
+    initWindowDropOverlay,
+    openSettingsModal,
+    setSidebarWidth,
+    resetSidebarWidth,
+    Cache,
+    createLRUMap,
+    formatBytes
   };
 })(window);
