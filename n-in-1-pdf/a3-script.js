@@ -51,9 +51,9 @@
   let renderDebounceTimer = null;
   let renderRafId = null;
   let scaleRafId = null;
-  let loadingMsgIdx = 0;
-  let loadingMsgInterval = null;
   let isExporting = false;
+  let exportCancelled = false;
+  let activeCancelHandler = null;
 
   // DOM Elements
   const fileInput = document.getElementById('file-upload');
@@ -106,6 +106,7 @@
   const loadingTextEl = document.getElementById('loading-text');
   const loadingSubtextEl = document.getElementById('loading-subtext');
   const loadingBarEl = document.getElementById('loading-progress-bar');
+  const btnCancelLoading = document.getElementById('btn-cancel-loading');
 
   const loadingMessages = [
     'PDFページを解析しています...',
@@ -255,34 +256,42 @@
     dividerToggle.checked = dividerEnabled;
   }
 
-  // Loading Overlay helpers
-  function showLoading(maxProgress = 0, initialMessage = loadingMessages[0]) {
+  // Loading Overlay helpers (honest phase + unit progress & cancel support)
+  function showLoading(maxProgress = 0, initialMessage = '処理中...', opts = {}) {
     loadingOverlay.classList.remove('hidden');
     loadingBarEl.style.width = '0%';
-    loadingSubtextEl.textContent = maxProgress > 0 ? `0 / ${maxProgress}` : '準備中...';
-
-    if (loadingMsgInterval) clearInterval(loadingMsgInterval);
-    loadingMsgIdx = 0;
+    const unit = opts.unit ? ` ${opts.unit}` : '';
     loadingTextEl.textContent = initialMessage;
-
-    loadingMsgInterval = setInterval(() => {
-      loadingMsgIdx = (loadingMsgIdx + 1) % loadingMessages.length;
-      loadingTextEl.textContent = loadingMessages[loadingMsgIdx];
-    }, 2200);
+    loadingSubtextEl.textContent = opts.subtext || (maxProgress > 0 ? `0 / ${maxProgress}${unit}` : '処理を開始しています...');
+    activeCancelHandler = typeof opts.onCancel === 'function' ? opts.onCancel : null;
+    if (btnCancelLoading) {
+      btnCancelLoading.classList.toggle('hidden', !activeCancelHandler);
+      btnCancelLoading.disabled = false;
+    }
   }
 
-  function updateLoadingProgress(current, max) {
+  function setLoadingStage(title, subtext, percent) {
+    if (title != null) loadingTextEl.textContent = title;
+    if (subtext != null) loadingSubtextEl.textContent = subtext;
+    if (typeof percent === 'number' && Number.isFinite(percent)) {
+      loadingBarEl.style.width = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
+    }
+  }
+
+  function updateLoadingProgress(current, max, unit = '') {
     if (max <= 0) return;
     const percent = Math.min(100, Math.round((current / max) * 100));
+    const unitSuffix = unit ? ` ${unit}` : '';
     loadingBarEl.style.width = `${percent}%`;
-    loadingSubtextEl.textContent = `${current} / ${max} 完了 (${percent}%)`;
+    loadingSubtextEl.textContent = `${current} / ${max}${unitSuffix} (${percent}%)`;
   }
 
   function hideLoading() {
     loadingOverlay.classList.add('hidden');
-    if (loadingMsgInterval) {
-      clearInterval(loadingMsgInterval);
-      loadingMsgInterval = null;
+    activeCancelHandler = null;
+    if (btnCancelLoading) {
+      btnCancelLoading.classList.add('hidden');
+      btnCancelLoading.disabled = false;
     }
   }
 
@@ -670,7 +679,15 @@
   async function loadPdfFromBuffer(rawBuffer, fileName, opts = {}) {
     const myLoadToken = ++loadToken;
     renderToken++;
-    showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込んでいます...');
+    showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...', {
+      subtext: fileName || '準備中...',
+      onCancel: () => {
+        loadToken++;
+        renderToken++;
+        hideLoading();
+        notify('PDFの読み込みを中止しました', 'info');
+      }
+    });
 
     try {
       const keptBuffer = rawBuffer.slice(0);
@@ -1130,8 +1147,27 @@
 
     if (pageVariationsNeeded.size === 0) return null;
 
-    const indexMap = {};
-    for (const variation of pageVariationsNeeded) {
+    const checkExportCancelled = () => {
+      if (exportCancelled) {
+        const err = new Error('CANCELLED');
+        err.isCancel = true;
+        throw err;
+      }
+    };
+
+    const variations = Array.from(pageVariationsNeeded);
+    setLoadingStage(
+      'ソースPDFを解析・埋め込み中...',
+      `対象 ${variations.length} ページ → 出力 ${sheets.length} シート`,
+      10
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    checkExportCancelled();
+
+    const srcPages = [];
+    const boundingBoxes = [];
+    const metaList = [];
+    for (const variation of variations) {
       const [pageIndexStr, isA3Str] = variation.split('_');
       const idx = parseInt(pageIndexStr, 10);
       const isA3Full = isA3Str === 'true';
@@ -1163,21 +1199,23 @@
       const cropX = origBox.x + (origBox.width - cropW) / 2;
       const cropY = origBox.y + (origBox.height - cropH) / 2;
 
-      const embeddedPage = await finalDoc.embedPage(srcPage, {
-        left: cropX,
-        bottom: cropY,
-        right: cropX + cropW,
-        top: cropY + cropH
-      });
-
-      indexMap[variation] = { page: embeddedPage, shouldRotate, cellW, cellH };
+      srcPages.push(srcPage);
+      boundingBoxes.push({ left: cropX, bottom: cropY, right: cropX + cropW, top: cropY + cropH });
+      metaList.push({ variation, shouldRotate, cellW, cellH });
     }
 
-    const maxProgress = sheets.reduce((acc, sheet) => acc + sheet.length, 0);
-    showLoading(maxProgress, '高画質A3 PDFを生成中...');
-    let currentProgress = 0;
+    // Batch embedPages in one call so shared PDF resources are copied ONCE
+    const embeddedPages = await finalDoc.embedPages(srcPages, boundingBoxes);
+    checkExportCancelled();
+
+    const indexMap = {};
+    for (let k = 0; k < metaList.length; k++) {
+      const m = metaList[k];
+      indexMap[m.variation] = { page: embeddedPages[k], shouldRotate: m.shouldRotate, cellW: m.cellW, cellH: m.cellH };
+    }
 
     for (let s = 0; s < sheets.length; s++) {
+      checkExportCancelled();
       const sheetItems = sheets[s];
       const currentSheetPage = finalDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
       const isA3Sheet = sheetItems.length === 1 && sheetItems[0].isA3Full;
@@ -1206,9 +1244,6 @@
             currentSheetPage.drawPage(embeddedPage, { x, y, width: cellW, height: cellH });
           }
         }
-
-        currentProgress++;
-        updateLoadingProgress(currentProgress, maxProgress);
       }
 
       if (dividerEnabled && !isA3Sheet) {
@@ -1232,13 +1267,29 @@
         }
       }
 
-      if (s % 5 === 0) {
+      const pct = Math.round(15 + ((s + 1) / sheets.length) * 73);
+      setLoadingStage(`A3シートを構成中 (${s + 1} / ${sheets.length} シート)`, `${pct}%`, pct);
+      if (s % 3 === 0) {
         await new Promise((r) => setTimeout(r, 0));
       }
     }
 
-    const pdfBytes = await finalDoc.save();
-    return new Blob([pdfBytes], { type: 'application/pdf' });
+    checkExportCancelled();
+    setLoadingStage(
+      'PDFファイルを書き出し中...',
+      `${sheets.length} シートを圧縮・保存しています`,
+      92
+    );
+    await new Promise((r) => setTimeout(r, 0));
+    checkExportCancelled();
+
+    const pdfBytes = await finalDoc.save({ useObjectStreams: true });
+    checkExportCancelled();
+    try {
+      return new Blob([pdfBytes], { type: 'application/pdf' });
+    } catch (blobErr) {
+      throw new Error('出力PDFサイズがブラウザの上限を超えました。ページ数を分けて書き出してください。');
+    }
   }
 
   function setExportBusy(busy) {
@@ -1246,10 +1297,22 @@
     updateExportButtonsDisabled();
   }
 
+  function startExportLoading(initialTitle) {
+    exportCancelled = false;
+    showLoading(0, initialTitle, {
+      subtext: '準備中...',
+      onCancel: () => {
+        exportCancelled = true;
+        if (btnCancelLoading) btnCancelLoading.disabled = true;
+        setLoadingStage('書き出しを中止しています...', '現在の処理が区切れ次第停止します');
+      }
+    });
+  }
+
   async function generateA3Pdf() {
     if (!currentPdfBuffer || isExporting) return;
     setExportBusy(true);
-    showLoading(0, 'A3 PDFを書き出し中...');
+    startExportLoading('A3 PDFを書き出し中...');
 
     try {
       const blob = await createFinalPdfBlob();
@@ -1270,9 +1333,14 @@
 
       notify('A3 PDFを書き出しました', 'success');
     } catch (err) {
-      console.error(err);
-      notify(err.message || 'PDF生成中にエラーが発生しました。', 'error');
+      if (err && err.isCancel) {
+        notify('A3 PDFの書き出しを中止しました', 'info');
+      } else {
+        console.error(err);
+        notify(err.message || 'PDF生成中にエラーが発生しました。', 'error');
+      }
     } finally {
+      exportCancelled = false;
       hideLoading();
       setExportBusy(false);
     }
@@ -1281,7 +1349,7 @@
   async function generatePrintPdf() {
     if (!currentPdfBuffer || isExporting) return;
     setExportBusy(true);
-    showLoading(0, '印刷用A3 PDFを生成中...');
+    startExportLoading('印刷用A3 PDFを生成中...');
 
     try {
       const blob = await createFinalPdfBlob();
@@ -1292,9 +1360,14 @@
       setTimeout(() => URL.revokeObjectURL(url), 60000);
       notify('印刷用PDFを別タブで開きました', 'success');
     } catch (err) {
-      console.error(err);
-      notify(err.message || '印刷用データの生成中にエラーが発生しました。', 'error');
+      if (err && err.isCancel) {
+        notify('印刷用A3 PDFの生成を中止しました', 'info');
+      } else {
+        console.error(err);
+        notify(err.message || '印刷用データの生成中にエラーが発生しました。', 'error');
+      }
     } finally {
+      exportCancelled = false;
       hideLoading();
       setExportBusy(false);
     }
@@ -1458,6 +1531,17 @@
 
     [btnExportTop, btnExport, btnExportDrawer].forEach((btn) => {
       if (btn) btn.addEventListener('click', generateA3Pdf);
+    });
+
+    if (btnCancelLoading) {
+      btnCancelLoading.addEventListener('click', () => {
+        if (typeof activeCancelHandler === 'function') activeCancelHandler();
+      });
+    }
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !loadingOverlay.classList.contains('hidden') && typeof activeCancelHandler === 'function') {
+        activeCancelHandler();
+      }
     });
     [btnPrint, btnPrintDrawer].forEach((btn) => {
       if (btn) btn.addEventListener('click', generatePrintPdf);
