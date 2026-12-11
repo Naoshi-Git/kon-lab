@@ -329,6 +329,10 @@
   user-select: none;
 }
 
+body.t3-drawer-resizing .t3-floating-popover {
+  transition: none !important;
+}
+
 .t3-right-drawer-resizer {
   position: absolute;
   top: 0;

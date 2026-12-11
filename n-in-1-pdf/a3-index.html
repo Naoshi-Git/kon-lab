@@ -51,6 +51,9 @@
       <div class="loading-track">
         <div id="loading-progress-bar" class="loading-bar"></div>
       </div>
+      <button type="button" id="btn-cancel-loading" class="loading-cancel-btn hidden" aria-label="処理を中止">
+        <span aria-hidden="true">×</span> 処理を中止
+      </button>
     </div>
   </div>
 
@@ -59,7 +62,7 @@
 
   <div class="t3-shell">
     <!-- Hierarchical Resizable Sidebar -->
-    <aside class="t3-sidebar" data-t3-sidebar data-active-app="a3-pdf" data-base-path="../" aria-label="ツールナビゲーション"></aside>
+    <aside class="t3-sidebar" id="t3-sidebar" data-t3-sidebar data-t3-root=".." data-t3-active="a3-pdf" aria-label="ツールナビゲーション"></aside>
 
     <!-- Main Workspace -->
     <main class="t3-main">
@@ -88,6 +91,11 @@
           <button type="button" id="btn-open-file" class="t3-btn t3-btn-sm">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
             <span>ファイルを開く</span>
+          </button>
+
+          <button type="button" id="btn-clear-all" class="t3-btn t3-btn-sm t3-btn-ghost" disabled title="読み込み済みのPDFとキャッシュをクリア">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+            <span>クリア</span>
           </button>
 
           <button type="button" id="btn-export-top" class="t3-btn t3-btn-primary t3-btn-sm" disabled>
@@ -192,6 +200,10 @@
                 <button type="button" id="btn-print-drawer" class="t3-btn t3-btn-block" disabled>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
                   <span>高品質印刷 (別タブ)</span>
+                </button>
+                <button type="button" id="btn-clear-drawer" class="t3-btn t3-btn-block t3-btn-danger" disabled>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+                  <span>PDF・キャッシュをクリア</span>
                 </button>
               </div>
             </div>
