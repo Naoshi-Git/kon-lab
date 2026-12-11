@@ -784,3 +784,516 @@
     padding: 20px 12px 48px;
   }
 }
+
+/* ==========================================================================
+   Explorer Drawer (Obsidian-inspired 3-Level Hierarchy: PDF > Sheet > Page)
+   ========================================================================== */
+.n1-clear-btn:hover:not(:disabled) {
+  color: var(--t3-danger);
+  border-color: rgba(220, 38, 38, 0.35);
+  background: var(--t3-danger-soft);
+}
+
+.n1-explorer-drawer {
+  --t3-right-drawer-w: 332px;
+}
+
+.n1-explorer-body {
+  display: flex;
+  flex-direction: column;
+  padding: 10px !important;
+  gap: 8px;
+  overflow: hidden !important;
+}
+
+.n1-explorer-pane {
+  display: none;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 8px;
+}
+.n1-explorer-pane.active {
+  display: flex;
+}
+
+.n1-exp-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.n1-exp-search-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+}
+
+.n1-exp-search-icon {
+  position: absolute;
+  left: 8px;
+  width: 13px;
+  height: 13px;
+  color: var(--t3-text-muted);
+  pointer-events: none;
+}
+
+.n1-exp-search-input {
+  width: 100%;
+  height: 29px;
+  padding: 0 24px 0 26px;
+  border-radius: var(--t3-radius-md);
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  color: var(--t3-text);
+  font-size: 12px;
+  outline: none;
+  transition: border-color 0.14s, box-shadow 0.14s;
+}
+.n1-exp-search-input:focus {
+  border-color: var(--t3-accent);
+  box-shadow: 0 0 0 2px var(--t3-accent-ring);
+}
+.n1-exp-search-input::placeholder {
+  color: var(--t3-text-muted);
+}
+
+.n1-exp-search-clear {
+  position: absolute;
+  right: 5px;
+  width: 18px;
+  height: 18px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--t3-text-muted);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.n1-exp-search-clear:hover {
+  background: var(--t3-surface-hover);
+  color: var(--t3-text);
+}
+
+.n1-exp-toolbar-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.n1-exp-tool-btn {
+  width: 28px !important;
+  height: 28px !important;
+}
+
+.n1-exp-hidden-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 9px;
+  border-radius: var(--t3-radius-md);
+  background: var(--t3-surface-muted);
+  border: 1px solid var(--t3-border-subtle);
+  font-size: 11.5px;
+  color: var(--t3-text-secondary);
+  flex-shrink: 0;
+}
+
+.n1-exp-restore-all-btn {
+  border: none;
+  background: transparent;
+  color: var(--t3-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+}
+.n1-exp-restore-all-btn:hover {
+  background: var(--t3-accent-soft);
+}
+
+/* Explorer Tree Container */
+.n1-exp-tree {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 2px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  user-select: none;
+}
+
+.n1-exp-node {
+  display: flex;
+  flex-direction: column;
+}
+
+.n1-exp-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  color: var(--t3-text);
+  font-size: 12.5px;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 0.1s ease, opacity 0.12s ease;
+}
+
+.n1-exp-row:hover {
+  background: var(--t3-surface-hover);
+}
+
+.n1-exp-row.is-selected {
+  background: var(--t3-accent-soft);
+  color: var(--t3-text);
+}
+
+.n1-exp-row.is-dragging {
+  opacity: 0.35;
+}
+
+.n1-exp-row.drop-before::before {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  top: -1px;
+  height: 2px;
+  background: var(--t3-accent);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+.n1-exp-row.drop-after::after {
+  content: "";
+  position: absolute;
+  left: 6px;
+  right: 6px;
+  bottom: -1px;
+  height: 2px;
+  background: var(--t3-accent);
+  border-radius: 2px;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* Tree Indent Guides (Obsidian-style vertical lines) */
+.n1-exp-children {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  margin-left: 11px;
+  padding-left: 8px;
+  border-left: 1px solid var(--t3-border-subtle);
+}
+.n1-exp-children.collapsed {
+  display: none;
+}
+
+/* Chevron Toggle */
+.n1-exp-chevron {
+  width: 16px;
+  height: 16px;
+  border: none;
+  background: transparent;
+  color: var(--t3-text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 4px;
+  flex-shrink: 0;
+  cursor: pointer;
+  transition: transform 0.14s ease, color 0.12s ease;
+}
+.n1-exp-chevron:hover {
+  color: var(--t3-text);
+  background: var(--t3-surface-hover);
+}
+.n1-exp-chevron svg {
+  width: 12px;
+  height: 12px;
+}
+.n1-exp-chevron.is-open svg {
+  transform: rotate(90deg);
+}
+
+/* Drag Grip */
+.n1-exp-grip {
+  width: 12px;
+  height: 14px;
+  color: var(--t3-text-muted);
+  opacity: 0.35;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  cursor: grab;
+}
+.n1-exp-row:hover .n1-exp-grip {
+  opacity: 0.85;
+}
+.n1-exp-grip:active {
+  cursor: grabbing;
+}
+.n1-exp-grip svg {
+  width: 11px;
+  height: 11px;
+}
+
+/* Distinct Node Icons */
+.n1-exp-icon {
+  width: 15px;
+  height: 15px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.n1-exp-icon svg {
+  width: 14px;
+  height: 14px;
+}
+.n1-exp-icon.is-pdf {
+  color: #dc2626;
+}
+[data-theme="dark"] .n1-exp-icon.is-pdf {
+  color: #f87171;
+}
+.n1-exp-icon.is-sheet {
+  color: #2563eb;
+}
+[data-theme="dark"] .n1-exp-icon.is-sheet {
+  color: #60a5fa;
+}
+.n1-exp-icon.is-page {
+  color: #64748b;
+}
+[data-theme="dark"] .n1-exp-icon.is-page {
+  color: #94a3b8;
+}
+.n1-exp-icon.is-duplicate {
+  color: #7c3aed;
+}
+[data-theme="dark"] .n1-exp-icon.is-duplicate {
+  color: #a78bfa;
+}
+.n1-exp-icon.is-blank {
+  color: #d97706;
+}
+[data-theme="dark"] .n1-exp-icon.is-blank {
+  color: #fbbf24;
+}
+.n1-exp-icon.is-hidden {
+  color: #9ca3af;
+}
+
+/* Labels & Badges */
+.n1-exp-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+.n1-exp-row.is-doc .n1-exp-label {
+  font-weight: 600;
+}
+.n1-exp-row.is-sheet .n1-exp-label {
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+
+.n1-exp-meta {
+  font-size: 10.5px;
+  font-family: var(--t3-font-mono);
+  color: var(--t3-text-muted);
+  background: var(--t3-surface-muted);
+  border: 1px solid var(--t3-border-subtle);
+  border-radius: var(--t3-radius-pill);
+  padding: 0 6px;
+  line-height: 18px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.n1-exp-pill {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 0 5px;
+  line-height: 16px;
+  border-radius: 4px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+.n1-exp-pill.is-dup {
+  background: rgba(124, 58, 237, 0.12);
+  color: #7c3aed;
+}
+[data-theme="dark"] .n1-exp-pill.is-dup {
+  background: rgba(167, 139, 250, 0.16);
+  color: #c4b5fd;
+}
+.n1-exp-pill.is-blank {
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+}
+[data-theme="dark"] .n1-exp-pill.is-blank {
+  background: rgba(251, 191, 36, 0.14);
+  color: #fcd34d;
+}
+.n1-exp-pill.is-hidden {
+  background: var(--t3-surface-muted);
+  color: var(--t3-text-muted);
+  border: 1px solid var(--t3-border);
+}
+
+/* Dimmed / Excluded Page Row (stays inside its Sheet!) */
+.n1-exp-row.is-item-hidden {
+  opacity: 0.46;
+}
+.n1-exp-row.is-item-hidden:hover {
+  opacity: 0.85;
+}
+.n1-exp-row.is-item-hidden .n1-exp-label {
+  text-decoration: line-through;
+  color: var(--t3-text-muted);
+}
+
+/* Quick Hover Action Buttons */
+.n1-exp-actions {
+  display: none;
+  align-items: center;
+  gap: 1px;
+  flex-shrink: 0;
+  margin-left: 2px;
+}
+.n1-exp-row:hover .n1-exp-actions,
+.n1-exp-row:focus-within .n1-exp-actions {
+  display: inline-flex;
+}
+.n1-exp-row:hover .n1-exp-meta.hide-on-hover {
+  display: none;
+}
+
+.n1-exp-act {
+  width: 21px;
+  height: 21px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--t3-text-secondary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+  transition: background-color 0.1s, color 0.1s;
+}
+.n1-exp-act:hover:not(:disabled) {
+  background: var(--t3-surface);
+  color: var(--t3-accent);
+  box-shadow: 0 0 0 1px var(--t3-border);
+}
+.n1-exp-act.is-danger:hover:not(:disabled) {
+  color: var(--t3-danger);
+  background: var(--t3-danger-soft);
+}
+.n1-exp-act:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+.n1-exp-act svg {
+  width: 12px;
+  height: 12px;
+}
+
+/* Explorer Footer */
+.n1-exp-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 4px 0;
+  border-top: 1px solid var(--t3-border-subtle);
+  font-size: 11px;
+  color: var(--t3-text-muted);
+  flex-shrink: 0;
+}
+
+.n1-exp-clear-link {
+  border: none;
+  background: transparent;
+  color: var(--t3-danger);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 2px 5px;
+  border-radius: 4px;
+}
+.n1-exp-clear-link:hover {
+  background: var(--t3-danger-soft);
+}
+
+/* Preview Document Group Banner (for Multi-PDF clarity) */
+.n1-doc-divider {
+  width: 640px;
+  max-width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 12px;
+  border-radius: var(--t3-radius-md);
+  background: var(--t3-surface);
+  border: 1px solid var(--t3-border);
+  box-shadow: var(--t3-shadow-xs);
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--t3-text);
+  margin-bottom: -18px;
+}
+
+.n1-doc-divider-left {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+
+.n1-doc-divider-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.n1-doc-divider-meta {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: var(--t3-text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.slot.slot-flash {
+  box-shadow: inset 0 0 0 3px var(--t3-accent) !important;
+}
+

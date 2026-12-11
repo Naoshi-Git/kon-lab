@@ -92,6 +92,8 @@
   const btnExportDrawer = document.getElementById('btn-export-drawer');
   const btnPrint = document.getElementById('btn-print');
   const btnPrintDrawer = document.getElementById('btn-print-drawer');
+  const btnClearAll = document.getElementById('btn-clear-all');
+  const btnClearDrawer = document.getElementById('btn-clear-drawer');
   const sheetSummaryBadge = document.getElementById('sheet-summary-badge');
 
   const btnZoomIn = document.getElementById('btn-preview-zoom-in');
@@ -362,9 +364,54 @@
   // Summary & Sheet List Drawer Updates
   function updateExportButtonsDisabled() {
     const disabled = isExporting || !originalPdfDoc;
-    [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer].forEach((btn) => {
+    [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer, btnClearAll, btnClearDrawer].forEach((btn) => {
       if (btn) btn.disabled = disabled;
     });
+  }
+
+  async function clearLoadedPdf() {
+    if (!originalPdfDoc && !currentPdfBuffer) return;
+    renderToken += 1;
+    clearPageCache();
+    if (originalPdfDoc && typeof originalPdfDoc.destroy === 'function') {
+      try {
+        originalPdfDoc.destroy();
+      } catch (_) {}
+    }
+    currentFileName = '';
+    currentFileSize = 0;
+    currentPdfBuffer = null;
+    originalPdfDoc = null;
+    pageMapping = [];
+    deletedPages = [];
+    if (fileInput) fileInput.value = '';
+
+    if (window.KonLabT3 && window.KonLabT3.Cache && typeof window.KonLabT3.Cache.del === 'function') {
+      try {
+        await window.KonLabT3.Cache.del(LAST_FILE_CACHE_KEY);
+      } catch (_) {}
+    }
+    cacheStatusText = 'クリア済み';
+
+    previewContainer.innerHTML = `
+      <div class="t3-empty-canvas">
+        <div class="t3-empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>
+        </div>
+        <h2 class="t3-empty-title">A3拡大・見開きPDFを開始</h2>
+        <p class="t3-empty-desc">PDFをドロップするとA3用紙に最適な向きで自動割付します。<br>ページ単位で「A3全画面」や「複製」も設定可能です。</p>
+        <div class="n1-empty-actions">
+          <button type="button" id="empty-select-btn" class="t3-btn t3-btn-primary">PDFを開く</button>
+        </div>
+      </div>
+    `;
+    const newEmptyBtn = document.getElementById('empty-select-btn');
+    if (newEmptyBtn) newEmptyBtn.addEventListener('click', () => fileInput.click());
+
+    updateDeletedPagesTray();
+    updateExportButtonsDisabled();
+    updateSummaryUI();
+    notify('PDFとキャッシュをクリアしました', 'info');
   }
 
   function updateSummaryUI(sheetInfos = null) {
@@ -1337,6 +1384,9 @@
     });
     [btnPrint, btnPrintDrawer].forEach((btn) => {
       if (btn) btn.addEventListener('click', generatePrintPdf);
+    });
+    [btnClearAll, btnClearDrawer].forEach((btn) => {
+      if (btn) btn.addEventListener('click', clearLoadedPdf);
     });
 
     document.addEventListener('konlab:cachetoggle', (e) => {
