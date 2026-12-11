@@ -1,5 +1,5 @@
 /**
- * TIFF Annotator v2.1.0 — Web Tools (Kon-Lab)
+ * TIFF Annotator v2.2.0 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
@@ -258,6 +258,9 @@
       btn.classList.remove('active');
       btn.setAttribute('aria-expanded', 'false');
     }
+    if (window.KonLabT3 && typeof window.KonLabT3.hideHelpTooltip === 'function') {
+      window.KonLabT3.hideHelpTooltip();
+    }
   }
 
   // =========================================================================
@@ -374,7 +377,7 @@
     if (serializedFiles.length === 0) return;
 
     const payload = {
-      version: '2.1.0',
+      version: '2.2.0',
       savedAt: Date.now(),
       activeFileId: serializedFiles.some((f) => f.id === state.activeFileId)
         ? state.activeFileId
