@@ -1306,3 +1306,31 @@
   box-shadow: inset 0 0 0 3px var(--t3-accent) !important;
 }
 
+
+/* Loading Overlay Cancel Button */
+.loading-cancel-btn {
+  margin-top: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--t3-border);
+  background: var(--t3-surface);
+  color: var(--t3-text-secondary);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.loading-cancel-btn:hover {
+  background: color-mix(in srgb, var(--t3-danger, #dc2626) 10%, var(--t3-surface));
+  border-color: color-mix(in srgb, var(--t3-danger, #dc2626) 45%, var(--t3-border));
+  color: var(--t3-danger, #dc2626);
+}
+
+.loading-cancel-btn.hidden {
+  display: none !important;
+}
