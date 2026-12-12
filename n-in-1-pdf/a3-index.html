@@ -1,8 +1,9 @@
 <!DOCTYPE html>
-<html lang="ja">
+<html lang="ja" data-t3-drawer-collapse-below="960">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <script src="../shared/t3-boot.js?v=2.8.0"></script>
   <title>A3拡大・見開きPDF — Web Tools</title>
   <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-a3.svg">
 
@@ -12,44 +13,21 @@
   <meta property="og:image" content="https://naoshi-git.github.io/web-tools/favicon.png" />
   <meta property="og:url" content="https://naoshi-git.github.io/web-tools/n-in-1-pdf/a3-index.html" />
   <meta property="og:type" content="website" />
-
-  <!-- No-flash theme init -->
-  <script>
-    (function () {
-      try {
-        var mode = localStorage.getItem('konlab-theme') || 'system';
-        var resolved = (mode === 'light' || mode === 'dark')
-          ? mode
-          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.setAttribute('data-theme', resolved);
-        document.documentElement.setAttribute('data-theme-mode', mode);
-      } catch (_) {}
-    })();
-  </script>
-
-  <script>
-    try {
-      const width = parseInt(localStorage.getItem('t3-sidebar-width'), 10);
-      if (width >= 192 && width <= 400) {
-        document.documentElement.style.setProperty('--t3-sidebar-w', width + 'px');
-      }
-    } catch (_) {}
-  </script>
-  <link rel="preload" as="fetch" href="../shared/apps.json?v=2.7.0" crossorigin>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=2.8.0" crossorigin>
 
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.7.0">
-  <link rel="stylesheet" href="styles.css?v=2.7.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.8.0">
+  <link rel="stylesheet" href="styles.css?v=2.8.0">
 
   <!-- pdf.js & pdf-lib (deferred) -->
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="A3拡大・見開きPDF" data-app-version="2.7.0">
+<body data-app-name="A3拡大・見開きPDF" data-app-version="2.8.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -70,7 +48,7 @@
 
   <div class="t3-shell">
     <!-- Hierarchical Resizable Sidebar -->
-    <aside class="t3-sidebar" id="t3-sidebar" data-t3-sidebar data-active-app="a3-pdf" data-base-path="../" aria-label="ツールナビゲーション"></aside>
+    <aside class="t3-sidebar" id="t3-sidebar" data-t3-sidebar data-t3-preload-fallback="true" data-active-app="a3-pdf" data-base-path="../" aria-label="ツールナビゲーション"></aside>
 
     <!-- Main Workspace -->
     <main class="t3-main">
@@ -150,16 +128,6 @@
 
         <!-- Docked Right Side Explorer Drawer (open by default on desktop) -->
         <aside id="pdfRightDrawer" class="t3-right-drawer n1-explorer-drawer" aria-label="エクスプローラー・出力サマリー">
-          <script>
-            if (matchMedia('(max-width: 960px)').matches) {
-              const drawer = document.currentScript.parentElement;
-              drawer.classList.add('collapsed');
-              drawer.inert = true;
-              const toggle = document.querySelector('[data-t3-drawer-toggle="pdfRightDrawer"]');
-              toggle.classList.remove('active');
-              toggle.setAttribute('aria-expanded', 'false');
-            }
-          </script>
           <div class="t3-right-drawer-head">
             <div class="t3-panel-tabs" data-t3-tabs role="tablist">
               <button type="button" class="t3-panel-tab active" data-tab-target="tabExplorer" role="tab" aria-selected="true">
@@ -433,9 +401,10 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=2.7.0"></script>
-  <script defer src="explorer-model.js?v=2.7.0"></script>
-  <script defer src="explorer-ui.js?v=2.7.0"></script>
-  <script defer src="a3-script.js?v=2.7.0"></script>
+  <script defer src="../shared/t3-ui.js?v=2.8.0"></script>
+  <script defer src="pdf-shared.js?v=2.8.0"></script>
+  <script defer src="explorer-model.js?v=2.8.0"></script>
+  <script defer src="explorer-ui.js?v=2.8.0"></script>
+  <script defer src="a3-script.js?v=2.8.0"></script>
 </body>
 </html>
