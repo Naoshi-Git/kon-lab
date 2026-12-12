@@ -18,16 +18,21 @@
 
   --t3-text: #18181b;
   --t3-text-secondary: #52525b;
-  --t3-text-muted: #71717a;
+  --t3-text-muted: #63636d;
 
   --t3-accent: #2563eb;
   --t3-accent-hover: #1d4ed8;
+  --t3-accent-text: #2563eb;
+  --t3-accent-solid: #2563eb;
+  --t3-accent-solid-hover: #1d4ed8;
   --t3-accent-soft: rgba(37, 99, 235, 0.08);
   --t3-accent-ring: rgba(37, 99, 235, 0.25);
 
   --t3-success: #16a34a;
+  --t3-success-text: #166534;
   --t3-success-soft: rgba(22, 163, 74, 0.1);
   --t3-warn: #d97706;
+  --t3-warn-text: #92400e;
   --t3-warn-soft: rgba(217, 119, 6, 0.1);
   --t3-danger: #dc2626;
   --t3-danger-soft: rgba(220, 38, 38, 0.09);
@@ -51,6 +56,7 @@
   --t3-font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", "Noto Sans JP", "Segoe UI", sans-serif;
   --t3-font-mono: "SFMono-Regular", ui-monospace, Menlo, Monaco, Consolas, monospace;
 
+  /* Single source of truth for the default sidebar width (JS reset removes the inline override). */
   --t3-sidebar-w: 272px;
   --t3-topbar-h: 52px;
   color-scheme: light;
@@ -69,17 +75,22 @@
   --t3-border-subtle: #202027;
 
   --t3-text: #f4f4f5;
-  --t3-text-secondary: #a1a1aa;
-  --t3-text-muted: #71717a;
+  --t3-text-secondary: #b0b0ba;
+  --t3-text-muted: #9a9aa5;
 
   --t3-accent: #3b82f6;
   --t3-accent-hover: #60a5fa;
+  --t3-accent-text: #6aa6fb;
+  --t3-accent-solid: #2563eb;
+  --t3-accent-solid-hover: #1d4ed8;
   --t3-accent-soft: rgba(59, 130, 246, 0.16);
   --t3-accent-ring: rgba(59, 130, 246, 0.35);
 
   --t3-success: #22c55e;
+  --t3-success-text: #22c55e;
   --t3-success-soft: rgba(34, 197, 94, 0.14);
   --t3-warn: #f59e0b;
+  --t3-warn-text: #f59e0b;
   --t3-warn-soft: rgba(245, 158, 11, 0.14);
   --t3-danger: #ef4444;
   --t3-danger-soft: rgba(239, 68, 68, 0.15);
