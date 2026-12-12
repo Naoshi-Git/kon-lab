@@ -32,14 +32,14 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.5.0">
-  <link rel="stylesheet" href="styles.css?v=2.5.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.6.0">
+  <link rel="stylesheet" href="styles.css?v=2.6.0">
 
   <!-- pdf.js & pdf-lib (deferred for non-blocking FCP) -->
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="N-in-1 PDF" data-app-version="2.5.0">
+<body data-app-name="N-in-1 PDF" data-app-version="2.6.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -141,9 +141,15 @@
         <!-- Docked Right Side Explorer Drawer (open by default on desktop) -->
         <aside id="pdfRightDrawer" class="t3-right-drawer n1-explorer-drawer" aria-label="エクスプローラー・出力サマリー">
           <div class="t3-right-drawer-head">
-            <div class="t3-segmented t3-segmented-block" data-t3-tabs role="tablist">
-              <button type="button" class="t3-seg-btn active" data-tab-target="tabExplorer" role="tab">エクスプローラー</button>
-              <button type="button" class="t3-seg-btn" data-tab-target="tabExportSummary" role="tab">出力サマリー</button>
+            <div class="t3-panel-tabs" data-t3-tabs role="tablist">
+              <button type="button" class="t3-panel-tab active" data-tab-target="tabExplorer" role="tab" aria-selected="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>エクスプローラー</span>
+              </button>
+              <button type="button" class="t3-panel-tab" data-tab-target="tabExportSummary" role="tab" aria-selected="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                <span>出力サマリー</span>
+              </button>
             </div>
             <button type="button" class="t3-icon-btn" data-t3-drawer-close aria-label="パネルを閉じる" title="閉じる">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
@@ -497,9 +503,9 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=2.5.0"></script>
-  <script defer src="explorer-model.js?v=2.5.0"></script>
-  <script defer src="explorer-ui.js?v=2.5.0"></script>
-  <script defer src="script.js?v=2.5.0"></script>
+  <script defer src="../shared/t3-ui.js?v=2.6.0"></script>
+  <script defer src="explorer-model.js?v=2.6.0"></script>
+  <script defer src="explorer-ui.js?v=2.6.0"></script>
+  <script defer src="script.js?v=2.6.0"></script>
 </body>
 </html>

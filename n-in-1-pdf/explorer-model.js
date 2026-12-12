@@ -43,7 +43,8 @@
         sourceDocId: docId,
         sourceDocName: docName,
         isHidden: false,
-        isDuplicate: false
+        isDuplicate: false,
+        isA3Full: false
       });
     }
     return {
@@ -120,8 +121,10 @@
    * Pages moved from another PDF (`sourceDocId !== doc.id`) are not range-excluded by the host's page range,
    * and duplicate numbering is tracked per `(sourceDocId, pageIndex)` pair.
    */
-  function computeDocSheets(doc, slotsPerSheet, pageRangeStr = '') {
-    const slots = Math.max(1, parseInt(slotsPerSheet, 10) || 1);
+  function computeDocSheets(doc, slotsPerSheet, pageRangeStr = '', opts = {}) {
+    const a3Mode = Boolean(opts && opts.a3Mode);
+    const slots = a3Mode ? 2 : Math.max(1, parseInt(slotsPerSheet, 10) || 1);
+    const originModeKey = a3Mode ? 'a3' : String(slots);
     const allowedSet = parsePageRange(pageRangeStr, doc.numPages);
 
     // Pre-compute visible occurrence counts per (sourceDocId, pageIndex) for duplicate numbering
@@ -148,6 +151,7 @@
     let activePageCount = 0;
     let hiddenCount = 0;
     let blankCount = 0;
+    let a3FullCount = 0;
 
     for (let idx = 0; idx < doc.items.length; idx++) {
       const item = doc.items[idx];
@@ -155,12 +159,17 @@
       const isRangeExcluded = item.type === 'page' && !foreign && allowedSet !== null && !allowedSet.has(item.pageIndex);
       const isHidden = Boolean(item.isHidden);
       const isVisible = !isHidden && !isRangeExcluded;
+      const itemIsA3Full = a3Mode && isVisible && item.type === 'page' && Boolean(item.isA3Full);
 
       if (isHidden) hiddenCount++;
       if (isVisible) {
         activeVisibleCount++;
-        if (item.type === 'page') activePageCount++;
-        else if (item.type === 'blank') blankCount++;
+        if (item.type === 'page') {
+          activePageCount++;
+          if (itemIsA3Full) a3FullCount++;
+        } else if (item.type === 'blank') {
+          blankCount++;
+        }
       }
 
       if (!current) {
@@ -171,9 +180,13 @@
           visibleItems: [],
           startIdx: idx,
           endIdx: idx,
-          pageNums: []
+          pageNums: [],
+          isA3FullSheet: itemIsA3Full
         };
-      } else if (isVisible && current.visibleItems.length >= slots) {
+      } else if (
+        isVisible &&
+        (current.isA3FullSheet || (itemIsA3Full && current.visibleItems.length > 0) || current.visibleItems.length >= slots)
+      ) {
         current.endIdx = idx - 1;
         sheets.push(current);
         current = {
@@ -183,7 +196,8 @@
           visibleItems: [],
           startIdx: idx,
           endIdx: idx,
-          pageNums: []
+          pageNums: [],
+          isA3FullSheet: itemIsA3Full
         };
       }
 
@@ -204,6 +218,7 @@
       current.items.push(entry);
       current.endIdx = idx;
       if (isVisible) {
+        if (itemIsA3Full) current.isA3FullSheet = true;
         current.visibleItems.push(entry);
         if (item.type === 'page') {
           current.pageNums.push(item.pageIndex + 1);
@@ -215,35 +230,44 @@
       sheets.push(current);
     }
 
-    // Track original sheet numbers per slotsPerSheet so reordering sheets visibly shows original Sheet No
-    if (doc._originSlots !== slots || !doc._originSheetByUid) {
-      doc._originSlots = slots;
+    // Track original sheet numbers per layout mode so reordering sheets visibly shows original Sheet No
+    if (doc._originSlots !== originModeKey || !doc._originSheetByUid) {
+      doc._originSlots = originModeKey;
       doc._originSheetByUid = {};
     }
     const originMap = doc._originSheetByUid;
+    const usedNumbers = new Set();
+    let nextFallbackNo = 1;
+    for (const v of Object.values(originMap)) {
+      if (Number.isFinite(v) && v >= nextFallbackNo) nextFallbackNo = v + 1;
+    }
     for (let sIdx = 0; sIdx < sheets.length; sIdx++) {
       const sh = sheets[sIdx];
       let assignedNo = null;
       for (const e of sh.visibleItems) {
-        if (originMap[e.item.uid]) {
-          assignedNo = originMap[e.item.uid];
+        const cand = originMap[e.item.uid];
+        if (cand && !usedNumbers.has(cand)) {
+          assignedNo = cand;
           break;
         }
       }
       if (!assignedNo) {
         for (const e of sh.items) {
-          if (originMap[e.item.uid]) {
-            assignedNo = originMap[e.item.uid];
+          const cand = originMap[e.item.uid];
+          if (cand && !usedNumbers.has(cand)) {
+            assignedNo = cand;
             break;
           }
         }
       }
-      const finalNo = assignedNo || (sIdx + 1);
-      sh.originalSheetNo = finalNo;
+      if (!assignedNo) {
+        while (usedNumbers.has(nextFallbackNo)) nextFallbackNo++;
+        assignedNo = nextFallbackNo++;
+      }
+      usedNumbers.add(assignedNo);
+      sh.originalSheetNo = assignedNo;
       for (const e of sh.items) {
-        if (!originMap[e.item.uid]) {
-          originMap[e.item.uid] = finalNo;
-        }
+        originMap[e.item.uid] = assignedNo;
       }
     }
 
@@ -253,6 +277,7 @@
       activePageCount,
       hiddenCount,
       blankCount,
+      a3FullCount,
       totalItems: doc.items.length
     };
   }
@@ -275,9 +300,9 @@
    * Reorder a whole sheet (including any hidden items anchored inside its slice)
    * within the same document.
    */
-  function reorderSheetInDoc(doc, slotsPerSheet, pageRangeStr, fromSheetIdx, toSheetIdx, position = 'before') {
+  function reorderSheetInDoc(doc, slotsPerSheet, pageRangeStr, fromSheetIdx, toSheetIdx, position = 'before', opts = {}) {
     if (!doc || !Array.isArray(doc.items)) return false;
-    const { sheets } = computeDocSheets(doc, slotsPerSheet, pageRangeStr);
+    const { sheets } = computeDocSheets(doc, slotsPerSheet, pageRangeStr, opts);
     if (fromSheetIdx < 0 || fromSheetIdx >= sheets.length) return false;
     if (toSheetIdx < 0 || toSheetIdx >= sheets.length) return false;
     if (fromSheetIdx === toSheetIdx) return false;
@@ -381,6 +406,14 @@
     return item;
   }
 
+  function toggleA3FullItem(doc, uid) {
+    if (!doc || !Array.isArray(doc.items)) return null;
+    const item = doc.items.find((it) => it.uid === uid);
+    if (!item || item.type !== 'page') return null;
+    item.isA3Full = !item.isA3Full;
+    return item;
+  }
+
   function restoreAllHiddenInDoc(doc) {
     if (!doc || !Array.isArray(doc.items)) return 0;
     let count = 0;
@@ -429,7 +462,8 @@
       sourceDocId: src.sourceDocId || doc.id,
       sourceDocName: src.sourceDocName || doc.name,
       isHidden: false,
-      isDuplicate: true
+      isDuplicate: true,
+      isA3Full: Boolean(src.isA3Full)
     };
     doc.items.splice(idx + 1, 0, copy);
     return copy;
@@ -462,6 +496,7 @@
     appendItemToDoc,
     moveItemByOffset,
     toggleHideItem,
+    toggleA3FullItem,
     restoreAllHiddenInDoc,
     restoreAllHidden,
     insertBlankBefore,

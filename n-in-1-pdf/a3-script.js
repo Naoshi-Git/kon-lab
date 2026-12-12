@@ -1,19 +1,26 @@
 /**
- * A3 Mix & Auto-Rotate Layout Generator v2.2.0
- * - LRU page bitmap cache (max 256 entries) + eager Sheet-1 & lazy off-screen rendering
- * - Settings persistence in localStorage (`a3pdf-settings-v2`)
- * - Last-file ArrayBuffer cache & auto-restore via KonLabT3.Cache (`a3pdf-last-file`, <= 25 MB)
- * - Per-page A3 full-sheet toggle with automatic ghost-blank padding & auto-90° rotation
- * - Margin, 2-up gap, page range filter, center divider toggle
- * - Docked right drawer sheet list jump & export summary
- * - Vector-preserving A3 PDF export & high-quality print via pdf-lib
+ * A3 Mix & Auto-Rotate Layout Generator v2.6.0
+ * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI (a3Mode: true)
+ * - Per-page A3 full-sheet toggle (`isA3Full`) with automatic ghost-blank padding & auto-90° rotation
+ * - Fixed originalSheetNo tracking, drag auto-collapse, cross-PDF page movement, and 1-col / 2-col preview
+ * - LRU page bitmap cache (max 256 entries) + bounded lazy hydration queue
+ * - Settings persistence in localStorage (`a3pdf-settings-v2`, excluding transient pageRangeStr)
+ * - Vector-preserving A3 PDF export & popup-safe high-quality print via pdf-lib
  */
 (function () {
   'use strict';
 
+  const Model = window.N1ExplorerModel;
+  const ExplorerUI = window.N1ExplorerUI;
+  if (!Model || !ExplorerUI) {
+    console.error('N1ExplorerModel or N1ExplorerUI is not loaded.');
+    return;
+  }
+
   const PRESET_STORAGE_KEY = 'a3PrintPresets';
   const SETTINGS_STORAGE_KEY = 'a3pdf-settings-v2';
-  const LAST_FILE_CACHE_KEY = 'a3pdf-last-file';
+  const LAST_DOCS_CACHE_KEY = 'a3pdf-last-docs';
+  const LEGACY_FILE_CACHE_KEY = 'a3pdf-last-file';
   const MAX_PDF_CACHE_BYTES = 25 * 1024 * 1024; // 25 MB
 
   const PDFJS_CDN_BASE = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174';
@@ -21,24 +28,23 @@
   const PREVIEW_MAX_SCALE = 1.5;
   const PREVIEW_CACHE_TAG = `w${PREVIEW_MAX_WIDTH}_s${PREVIEW_MAX_SCALE}`;
   const DECODE_CONCURRENCY = 3;
+  const MAX_LAZY_CONCURRENCY = 2;
   const INITIAL_EAGER_PAGES = 16;
 
   // State
-  let currentFileName = '';
-  let currentFileSize = 0;
-  let currentPdfBuffer = null;
-  let originalPdfDoc = null;
-  let pageMapping = []; // { type: 'page', pageIndex, originalOrder, isA3Full } | { type: 'blank' }
-  let deletedPages = []; // { pageIndex, originalOrder, isA3Full }
-
+  let documents = [];
+  const sourceDocsById = new Map();
   let a3Orientation = 'Landscape';
   let globalScale = 1.0;
   let globalPaddingMm = 0;
   let cellGapMm = 0;
   let dividerEnabled = false;
   let pageRangeStr = '';
+  let previewCols = 1;
   let uiZoom = 1.0;
   let cacheStatusText = '待機中';
+  let explorerSearchQuery = '';
+  let selectedKey = '';
 
   // LRU Bitmap Cache & Render Lifecycle
   const activeBlobUrls = new Set();
@@ -52,11 +58,14 @@
     : new Map();
   const inFlightRenders = new Map();
   let pageLazyObserver = null;
+  let lazyQueue = [];
+  let activeLazyWorkers = 0;
   let loadToken = 0;
   let renderToken = 0;
   let renderDebounceTimer = null;
   let renderRafId = null;
   let scaleRafId = null;
+  let searchDebounceTimer = null;
   let isExporting = false;
   let exportCancelled = false;
   let activeCancelHandler = null;
@@ -64,9 +73,11 @@
   // DOM Elements
   const fileInput = document.getElementById('file-upload');
   const btnOpenFile = document.getElementById('btn-open-file');
+  const btnOpenFileLabel = document.getElementById('btn-open-file-label');
   const emptySelectBtn = document.getElementById('empty-select-btn');
 
   const a3OrientationSeg = document.getElementById('a3-orientation-seg');
+  const previewColsSeg = document.getElementById('preview-cols-seg');
   const globalPaddingInput = document.getElementById('global-margin-input');
   const cellGapInput = document.getElementById('cell-gap-input');
   const zoomScaleInput = document.getElementById('zoom-input');
@@ -78,10 +89,16 @@
   const btnSavePreset = document.getElementById('btn-save-preset');
   const btnDeletePreset = document.getElementById('btn-delete-preset');
 
-  const sheetListEl = document.getElementById('sheet-list');
-  const deletedPagesGroup = document.getElementById('deleted-pages-group');
-  const deletedPagesList = document.getElementById('deleted-pages-list');
+  const explorerSearchInput = document.getElementById('explorer-search');
+  const btnExplorerSearchClear = document.getElementById('btn-explorer-search-clear');
+  const btnExplorerAddPdf = document.getElementById('btn-explorer-add-pdf');
+  const btnExplorerToggleAll = document.getElementById('btn-explorer-toggle-all');
+  const explorerHiddenBanner = document.getElementById('explorer-hidden-banner');
+  const explorerHiddenCount = document.getElementById('explorer-hidden-count');
   const btnRestoreAll = document.getElementById('btn-restore-all');
+  const explorerTreeEl = document.getElementById('explorer-tree');
+  const explorerFooterHint = document.getElementById('explorer-footer-hint');
+  const btnExplorerClearAll = document.getElementById('btn-explorer-clear-all');
 
   const summaryFilename = document.getElementById('summary-filename');
   const summaryPages = document.getElementById('summary-pages');
@@ -114,13 +131,6 @@
   const loadingBarEl = document.getElementById('loading-progress-bar');
   const btnCancelLoading = document.getElementById('btn-cancel-loading');
 
-  const loadingMessages = [
-    'PDFページを解析しています...',
-    'プレビュー用ビットマップをキャッシュ中...',
-    'A3最適レイアウトを計算しています...',
-    'もう少々お待ちください...'
-  ];
-
   function notify(message, type = 'info') {
     if (window.KonLabT3 && typeof window.KonLabT3.showToast === 'function') {
       window.KonLabT3.showToast(message, type);
@@ -138,86 +148,33 @@
     return Math.min(max, Math.max(min, val));
   }
 
-  function parsePageRange(str, totalPages) {
-    const normalized = String(str || '')
-      .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
-      .replace(/[－ー―–—]/g, '-')
-      .replace(/[、，]/g, ',')
-      .trim();
-    if (!normalized) return null;
-
-    const allowed = new Set();
-    const parts = normalized.split(',');
-    for (const raw of parts) {
-      const part = raw.trim();
-      if (!part) continue;
-      const rangeMatch = part.match(/^(\d+)\s*-\s*(\d*)$/);
-      if (rangeMatch) {
-        const start = Math.max(1, parseInt(rangeMatch[1], 10));
-        const end = rangeMatch[2] ? Math.min(totalPages, parseInt(rangeMatch[2], 10)) : totalPages;
-        if (start <= end) {
-          for (let p = start; p <= end; p++) allowed.add(p - 1);
-        }
-      } else if (/^\d+$/.test(part)) {
-        const p = parseInt(part, 10);
-        if (p >= 1 && p <= totalPages) allowed.add(p - 1);
-      }
-    }
-    return allowed;
+  function getSourceDoc(docId) {
+    return sourceDocsById.get(docId) || documents.find((d) => d.id === docId) || null;
   }
 
-  function getActiveEntries() {
-    if (!originalPdfDoc) return [];
-    const allowedSet = parsePageRange(pageRangeStr, originalPdfDoc.numPages);
-    if (!allowedSet) {
-      return pageMapping.map((item, idx) => ({ item, mapIndex: idx }));
-    }
-    const result = [];
-    for (let i = 0; i < pageMapping.length; i++) {
-      const item = pageMapping[i];
-      if (item.type === 'blank' || allowedSet.has(item.pageIndex)) {
-        result.push({ item, mapIndex: i });
-      }
-    }
-    return result;
-  }
-
-  // Pack active entries into A3 sheets (shared by preview & PDF export)
-  function packSheets(entries) {
-    const sheets = [];
-    let currentSheet = [];
-
-    for (let i = 0; i < entries.length; i++) {
-      const { item, mapIndex } = entries[i];
-      if (item.type === 'page' && item.isA3Full) {
-        if (currentSheet.length > 0) {
-          while (currentSheet.length < 2) {
-            currentSheet.push({ type: 'ghost-blank', _mapIndex: -1 });
-          }
-          sheets.push(currentSheet);
-          currentSheet = [];
-        }
-        sheets.push([{ ...item, _mapIndex: mapIndex, _ref: item }]);
-      } else {
-        currentSheet.push({ ...item, _mapIndex: mapIndex, _ref: item });
-        if (currentSheet.length === 2) {
-          sheets.push(currentSheet);
-          currentSheet = [];
+  function pruneUnusedSources() {
+    const activeIds = new Set(documents.map((d) => d.id));
+    for (const doc of documents) {
+      for (const item of doc.items) {
+        if (item.type === 'page' && item.sourceDocId) {
+          activeIds.add(item.sourceDocId);
         }
       }
     }
-
-    if (currentSheet.length > 0) {
-      while (currentSheet.length < 2) {
-        currentSheet.push({ type: 'ghost-blank', _mapIndex: -1 });
+    for (const [id, srcDoc] of sourceDocsById.entries()) {
+      if (!activeIds.has(id)) {
+        for (const key of Array.from(pageBitmapCache.keys())) {
+          if (key.startsWith(`${id}:`)) pageBitmapCache.delete(key);
+        }
+        if (srcDoc.pdfDoc && typeof srcDoc.pdfDoc.destroy === 'function') {
+          try { srcDoc.pdfDoc.destroy(); } catch (_) {}
+        }
+        sourceDocsById.delete(id);
       }
-      sheets.push(currentSheet);
     }
-
-    return sheets;
   }
 
-  // Settings Persistence
+  // Settings Persistence (excluding transient pageRangeStr)
   function saveSettings() {
     try {
       const data = {
@@ -226,11 +183,11 @@
         globalPaddingMm,
         cellGapMm,
         dividerEnabled,
-        pageRangeStr
+        previewCols
       };
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(data));
     } catch (_) {
-      // ignore storage errors
+      // ignore
     }
   }
 
@@ -245,9 +202,20 @@
       if (Number.isFinite(s.globalPaddingMm)) globalPaddingMm = clamp(parseInt(s.globalPaddingMm, 10), 0, 40);
       if (Number.isFinite(s.cellGapMm)) cellGapMm = clamp(parseInt(s.cellGapMm, 10), 0, 30);
       if (typeof s.dividerEnabled === 'boolean') dividerEnabled = s.dividerEnabled;
-      if (typeof s.pageRangeStr === 'string') pageRangeStr = s.pageRangeStr;
+      if (s.previewCols === 1 || s.previewCols === 2) previewCols = s.previewCols;
     } catch (_) {
       // ignore
+    }
+  }
+
+  function syncPreviewColsUI() {
+    if (previewContainer) {
+      previewContainer.classList.toggle('is-2col', previewCols === 2);
+    }
+    if (previewColsSeg) {
+      previewColsSeg.querySelectorAll('[data-preview-cols]').forEach((btn) => {
+        btn.classList.toggle('active', parseInt(btn.dataset.previewCols, 10) === previewCols);
+      });
     }
   }
 
@@ -260,9 +228,10 @@
     zoomScaleInput.value = globalScale.toFixed(2);
     pageRangeInput.value = pageRangeStr;
     dividerToggle.checked = dividerEnabled;
+    syncPreviewColsUI();
   }
 
-  // Loading Overlay helpers (honest phase + unit progress & cancel support)
+  // Loading Overlay helpers
   function showLoading(maxProgress = 0, initialMessage = '処理中...', opts = {}) {
     loadingOverlay.classList.remove('hidden');
     loadingBarEl.style.width = '0%';
@@ -307,6 +276,7 @@
       pageLazyObserver.disconnect();
       pageLazyObserver = null;
     }
+    lazyQueue = [];
   }
 
   function clearPageCache() {
@@ -317,12 +287,12 @@
     inFlightRenders.clear();
   }
 
-  function getCacheKey(pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
-    return `${pageIndex}@${scaleKey}`;
+  function getCacheKey(docId, pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
+    return `${docId}:${pageIndex}@${scaleKey}`;
   }
 
-  function getCachedPageBitmap(pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
-    const key = getCacheKey(pageIndex, scaleKey);
+  function getCachedPageBitmap(doc, pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
+    const key = getCacheKey(doc.id, pageIndex, scaleKey);
     if (pageBitmapCache.has(key)) {
       return Promise.resolve(pageBitmapCache.get(key));
     }
@@ -330,9 +300,10 @@
       return inFlightRenders.get(key);
     }
 
-    const docSnapshot = originalPdfDoc;
+    const docSnapshot = doc;
+    const pdfSnapshot = doc.pdfDoc;
     const promise = (async () => {
-      const page = await docSnapshot.getPage(pageIndex + 1);
+      const page = await pdfSnapshot.getPage(pageIndex + 1);
       const baseViewport = page.getViewport({ scale: 1.0 });
       const isLandscape = baseViewport.width > baseViewport.height;
       const renderScale = Math.min(PREVIEW_MAX_WIDTH / Math.max(1, baseViewport.width), PREVIEW_MAX_SCALE);
@@ -359,7 +330,7 @@
       offCanvas.height = 0;
       if (typeof page.cleanup === 'function') page.cleanup();
 
-      if (docSnapshot !== originalPdfDoc) {
+      if (!sourceDocsById.has(docSnapshot.id)) {
         return null;
       }
 
@@ -379,201 +350,6 @@
 
     inFlightRenders.set(key, promise);
     return promise;
-  }
-
-  // Summary & Sheet List Drawer Updates
-  function updateExportButtonsDisabled() {
-    const disabled = isExporting || !originalPdfDoc;
-    [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer, btnClearAll, btnClearDrawer].forEach((btn) => {
-      if (btn) btn.disabled = disabled;
-    });
-  }
-
-  async function clearLoadedPdf() {
-    if (!originalPdfDoc && !currentPdfBuffer) return;
-    renderToken += 1;
-    clearPageCache();
-    if (originalPdfDoc && typeof originalPdfDoc.destroy === 'function') {
-      try {
-        await originalPdfDoc.destroy();
-      } catch (_) {}
-    }
-    currentFileName = '';
-    currentFileSize = 0;
-    currentPdfBuffer = null;
-    originalPdfDoc = null;
-    pageMapping = [];
-    deletedPages = [];
-    if (fileInput) fileInput.value = '';
-
-    if (window.KonLabT3 && window.KonLabT3.Cache && typeof window.KonLabT3.Cache.del === 'function') {
-      try {
-        await window.KonLabT3.Cache.del(LAST_FILE_CACHE_KEY);
-      } catch (_) {}
-    }
-    cacheStatusText = 'クリア済み';
-
-    previewContainer.innerHTML = `
-      <div class="t3-empty-canvas">
-        <div class="t3-empty-icon">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>
-        </div>
-        <h2 class="t3-empty-title">A3拡大・見開きPDFを開始</h2>
-        <p class="t3-empty-desc">PDFをドロップするとA3用紙に最適な向きで自動割付します。<br>ページ単位で「A3全画面」や「複製」も設定可能です。</p>
-        <div class="n1-empty-actions">
-          <button type="button" id="empty-select-btn" class="t3-btn t3-btn-primary">PDFを開く</button>
-        </div>
-      </div>
-    `;
-    const newEmptyBtn = document.getElementById('empty-select-btn');
-    if (newEmptyBtn) newEmptyBtn.addEventListener('click', () => fileInput.click());
-
-    updateDeletedPagesTray();
-    updateExportButtonsDisabled();
-    updateSummaryUI();
-    notify('PDFとキャッシュをクリアしました', 'info');
-  }
-
-  function updateSummaryUI(sheetInfos = null) {
-    const oriLabel = a3Orientation === 'Portrait' ? 'A3縦 (上下2面)' : 'A3横 (左右2面)';
-    summaryRange.textContent = pageRangeStr.trim() ? pageRangeStr.trim() : '全ページ';
-    summaryCache.textContent = cacheStatusText;
-
-    if (!originalPdfDoc) {
-      sheetSummaryBadge.textContent = 'PDF未読込';
-      sheetSummaryBadge.classList.remove('t3-badge-accent');
-      summaryFilename.textContent = '未読込';
-      summaryFilename.title = '';
-      summaryPages.textContent = '—';
-      summarySheets.textContent = '—';
-      summaryLayout.textContent = oriLabel;
-      sheetListEl.innerHTML = '<div class="n1-drawer-empty">PDFを読み込むとシート一覧が表示されます</div>';
-      return;
-    }
-
-    const activeEntries = getActiveEntries();
-    const sheets = packSheets(activeEntries);
-    const activePages = activeEntries.filter((e) => e.item.type === 'page').length;
-    const a3FullCount = activeEntries.filter((e) => e.item.type === 'page' && e.item.isA3Full).length;
-    const shortOri = a3Orientation === 'Portrait' ? 'A3縦' : 'A3横';
-    const extra = a3FullCount > 0 ? ` · 全画面${a3FullCount}` : '';
-
-    sheetSummaryBadge.textContent = `${activePages}頁 → ${Math.max(1, sheets.length)}枚 (${shortOri}${extra})`;
-    sheetSummaryBadge.classList.add('t3-badge-accent');
-
-    summaryFilename.textContent = currentFileName;
-    summaryFilename.title = currentFileName;
-    summaryPages.textContent = `${activePages} / ${originalPdfDoc.numPages} ページ`;
-    summarySheets.textContent = `${Math.max(1, sheets.length)} シート`;
-    summaryLayout.textContent = a3FullCount > 0 ? `${shortOri} · 全画面${a3FullCount}頁` : oriLabel;
-
-    if (sheetInfos) {
-      renderSheetListDrawer(sheetInfos);
-    }
-  }
-
-  function renderSheetListDrawer(sheetInfos) {
-    if (!sheetInfos.length) {
-      sheetListEl.innerHTML = '<div class="n1-drawer-empty">表示対象のシートがありません</div>';
-      return;
-    }
-    const frag = document.createDocumentFragment();
-    sheetInfos.forEach((info) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'n1-sheet-item';
-      btn.dataset.sheetIndex = String(info.sheetIndex);
-
-      const title = document.createElement('span');
-      title.className = 'n1-sheet-item-title';
-      title.textContent = `シート ${info.sheetIndex + 1}`;
-
-      const meta = document.createElement('span');
-      meta.className = 'n1-sheet-item-meta';
-
-      const rangeBadge = document.createElement('span');
-      rangeBadge.className = 'n1-sheet-item-range';
-      if (info.isA3Full && info.pageNums.length === 1) {
-        rangeBadge.textContent = `A3全画面 P.${info.pageNums[0]}`;
-      } else if (info.pageNums.length === 0) {
-        rangeBadge.textContent = '空白';
-      } else {
-        rangeBadge.textContent = info.pageNums.map((n) => `P.${n}`).join(' / ');
-      }
-      meta.appendChild(rangeBadge);
-
-      btn.appendChild(title);
-      btn.appendChild(meta);
-      btn.addEventListener('click', () => {
-        const target = document.getElementById(`sheet-${info.sheetIndex + 1}`);
-        if (target) {
-          target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          sheetListEl.querySelectorAll('.n1-sheet-item').forEach((el) => el.classList.toggle('active', el === btn));
-          target.classList.add('sheet-flash');
-          setTimeout(() => target.classList.remove('sheet-flash'), 900);
-        }
-      });
-      frag.appendChild(btn);
-    });
-    sheetListEl.replaceChildren(frag);
-  }
-
-  function updateUIZoom() {
-    previewContainer.style.setProperty('--ui-zoom', String(uiZoom));
-    if (!('zoom' in document.body.style)) {
-      previewContainer.style.transform = `scale(${uiZoom})`;
-      previewContainer.style.marginBottom = `${60 * uiZoom}px`;
-    }
-    previewZoomLevel.textContent = `${Math.round(uiZoom * 100)}%`;
-  }
-
-  function applyImageTransform(img) {
-    const baseScale = parseFloat(img.dataset.baseScale || '1') || 1;
-    const rotateDeg = parseInt(img.dataset.rotate || '0', 10) || 0;
-    const finalScale = globalScale * baseScale;
-    img.style.transform = rotateDeg !== 0
-      ? `scale(${finalScale}) rotate(${rotateDeg}deg)`
-      : `scale(${finalScale})`;
-  }
-
-  function scheduleScaleUpdate() {
-    if (scaleRafId !== null) return;
-    scaleRafId = requestAnimationFrame(() => {
-      scaleRafId = null;
-      previewContainer.querySelectorAll('.page-preview-img').forEach(applyImageTransform);
-    });
-  }
-
-  function scheduleRender(debounceMs = 0) {
-    saveSettings();
-    if (!originalPdfDoc) {
-      updateSummaryUI();
-      return;
-    }
-    if (renderDebounceTimer !== null) {
-      clearTimeout(renderDebounceTimer);
-      renderDebounceTimer = null;
-    }
-    if (renderRafId !== null) {
-      cancelAnimationFrame(renderRafId);
-      renderRafId = null;
-    }
-
-    const trigger = () => {
-      renderRafId = requestAnimationFrame(() => {
-        renderRafId = null;
-        renderLayout();
-      });
-    };
-
-    if (debounceMs > 0) {
-      renderDebounceTimer = setTimeout(() => {
-        renderDebounceTimer = null;
-        trigger();
-      }, debounceMs);
-    } else {
-      trigger();
-    }
   }
 
   // Presets
@@ -658,8 +434,8 @@
     notify(`プリセット「${name}」を削除しました`, 'info');
   }
 
-  // IndexedDB Cache Helper
-  async function cacheLastPdf(buffer, fileName) {
+  // IndexedDB Cache Helper (multi-PDF)
+  async function persistDocumentsToCache() {
     const cacheApi = window.KonLabT3 && window.KonLabT3.Cache;
     if (!cacheApi) {
       cacheStatusText = '利用不可';
@@ -669,206 +445,488 @@
       cacheStatusText = 'キャッシュ無効';
       return;
     }
-    if (buffer.byteLength > MAX_PDF_CACHE_BYTES) {
-      cacheStatusText = `25 MB超のため未保存 (${formatBytes(buffer.byteLength)})`;
+    if (documents.length === 0) {
+      await cacheApi.del(LAST_DOCS_CACHE_KEY);
+      await cacheApi.del(LEGACY_FILE_CACHE_KEY);
+      cacheStatusText = '待機中';
       return;
     }
-    const ok = await cacheApi.set(
-      LAST_FILE_CACHE_KEY,
-      { name: fileName, size: buffer.byteLength, buffer: buffer.slice(0), savedAt: Date.now() },
-      { sizeBytes: buffer.byteLength }
-    );
-    cacheStatusText = ok ? `保存済 (${formatBytes(buffer.byteLength)})` : '保存スキップ';
+
+    const neededIds = new Set(documents.map((d) => d.id));
+    for (const doc of documents) {
+      for (const it of doc.items) {
+        if (it.type === 'page' && it.sourceDocId) neededIds.add(it.sourceDocId);
+      }
+    }
+    const docsToSave = [];
+    for (const id of neededIds) {
+      const src = getSourceDoc(id);
+      if (src && src.buffer) docsToSave.push(src);
+    }
+
+    const totalBytes = docsToSave.reduce((s, d) => s + (d.size || 0), 0);
+    if (totalBytes > MAX_PDF_CACHE_BYTES) {
+      cacheStatusText = `25 MB超のため未保存 (${formatBytes(totalBytes)})`;
+      return;
+    }
+
+    const payload = {
+      entries: docsToSave.map((d) => ({
+        id: d.id,
+        name: d.name,
+        size: d.size,
+        buffer: d.buffer.slice(0)
+      })),
+      savedAt: Date.now()
+    };
+
+    const ok = await cacheApi.set(LAST_DOCS_CACHE_KEY, payload, { sizeBytes: totalBytes });
+    cacheStatusText = ok ? `保存済 (${formatBytes(totalBytes)})` : '保存スキップ';
   }
 
-  // Core PDF Buffer Loader
-  async function loadPdfFromBuffer(rawBuffer, fileName, opts = {}) {
+  async function clearLoadedPdfs() {
+    loadToken++;
+    renderToken++;
+    clearPageCache();
+    for (const srcDoc of sourceDocsById.values()) {
+      if (srcDoc.pdfDoc && typeof srcDoc.pdfDoc.destroy === 'function') {
+        try { await srcDoc.pdfDoc.destroy(); } catch (_) {}
+      }
+    }
+    sourceDocsById.clear();
+    documents = [];
+    selectedKey = '';
+    explorerSearchQuery = '';
+    pageRangeStr = '';
+    if (pageRangeInput) pageRangeInput.value = '';
+    if (explorerSearchInput) explorerSearchInput.value = '';
+    if (btnExplorerSearchClear) btnExplorerSearchClear.classList.add('hidden');
+
+    const cacheApi = window.KonLabT3 && window.KonLabT3.Cache;
+    if (cacheApi) {
+      try {
+        await cacheApi.del(LAST_DOCS_CACHE_KEY);
+        await cacheApi.del(LEGACY_FILE_CACHE_KEY);
+      } catch (_) {}
+    }
+    cacheStatusText = cacheApi && !cacheApi.isEnabled() ? 'キャッシュ無効' : 'クリア済';
+    updateActionButtonsState();
+    renderEmptyCanvas();
+    refreshExplorer(new Map());
+    updateSummaryUI(new Map());
+    notify('PDFとキャッシュをクリアしました', 'info');
+  }
+
+  async function removeDocument(docId) {
+    const idx = documents.findIndex((d) => d.id === docId);
+    if (idx === -1) return;
+    const [removed] = documents.splice(idx, 1);
+    pruneUnusedSources();
+    if (selectedKey.startsWith(`doc:${docId}`) || selectedKey.startsWith(`sheet:${docId}:`)) {
+      selectedKey = '';
+    }
+    await persistDocumentsToCache();
+    updateActionButtonsState();
+    scheduleRender(0);
+    notify(`${removed.name} を削除しました`, 'info');
+  }
+
+  // Core Multi-PDF Loader
+  async function loadPdfEntries(entries, opts = {}) {
+    if (!entries || entries.length === 0) return;
     if (typeof window.pdfjsLib === 'undefined') {
       notify('PDF.js ライブラリの読み込みに失敗しました。再読み込みしてください。', 'error');
       return;
     }
+
     const myLoadToken = ++loadToken;
-    renderToken++;
-    let currentLoadingTask = null;
-    showLoading(0, opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...', {
-      subtext: fileName || '準備中...',
-      onCancel: () => {
-        loadToken++;
-        renderToken++;
-        if (currentLoadingTask && typeof currentLoadingTask.destroy === 'function') {
-          try { currentLoadingTask.destroy(); } catch (_) {}
+    let activeTask = null;
+    showLoading(
+      entries.length,
+      opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...',
+      {
+        unit: 'ファイル',
+        onCancel: () => {
+          loadToken++;
+          if (activeTask && typeof activeTask.destroy === 'function') {
+            try { activeTask.destroy(); } catch (_) {}
+          }
+          hideLoading();
+          notify('PDFの読み込みを中止しました', 'info');
         }
-        hideLoading();
-        notify('PDFの読み込みを中止しました', 'info');
       }
-    });
+    );
+
+    let addedCount = 0;
+    let addedPages = 0;
 
     try {
-      const keptBuffer = rawBuffer;
-      const loadingTask = pdfjsLib.getDocument({
-        data: new Uint8Array(keptBuffer.slice(0)),
-        cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
-        cMapPacked: true,
-        standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`
-      });
-      currentLoadingTask = loadingTask;
-      const nextDoc = await loadingTask.promise;
+      for (let i = 0; i < entries.length; i++) {
+        if (myLoadToken !== loadToken) return;
+        const entry = entries[i];
+        setLoadingStage(
+          opts.fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...',
+          `${entry.name} (${i + 1} / ${entries.length} ファイル)`
+        );
 
-      if (myLoadToken !== loadToken) {
-        if (nextDoc && typeof nextDoc.destroy === 'function') {
-          try { await nextDoc.destroy(); } catch (_) {}
+        const keptBuffer = entry.buffer;
+        const loadingTask = pdfjsLib.getDocument({
+          data: new Uint8Array(keptBuffer.slice(0)),
+          cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
+          cMapPacked: true,
+          standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`
+        });
+        activeTask = loadingTask;
+        const pdfDoc = await loadingTask.promise;
+
+        if (myLoadToken !== loadToken) {
+          if (pdfDoc && typeof pdfDoc.destroy === 'function') {
+            try { await pdfDoc.destroy(); } catch (_) {}
+          }
+          return;
         }
-        return;
-      }
 
-      clearPageCache();
-      if (originalPdfDoc && typeof originalPdfDoc.destroy === 'function') {
-        try {
-          await originalPdfDoc.destroy();
-        } catch (_) {
-          // ignore
-        }
-      }
+        const docObj = Model.createDocument({
+          id: entry.id,
+          name: entry.name,
+          size: keptBuffer.byteLength,
+          numPages: pdfDoc.numPages,
+          pdfDoc,
+          buffer: keptBuffer
+        });
 
-      if (myLoadToken !== loadToken) {
-        if (nextDoc && typeof nextDoc.destroy === 'function') {
-          try { await nextDoc.destroy(); } catch (_) {}
-        }
-        return;
-      }
-
-      currentFileName = fileName;
-      currentFileSize = keptBuffer.byteLength;
-      currentPdfBuffer = keptBuffer;
-      originalPdfDoc = nextDoc;
-      pageMapping = [];
-      deletedPages = [];
-
-      for (let i = 0; i < originalPdfDoc.numPages; i++) {
-        pageMapping.push({ type: 'page', pageIndex: i, originalOrder: i, isA3Full: false });
-      }
-
-      if (opts.fromCache) {
-        cacheStatusText = `復元済 (${formatBytes(keptBuffer.byteLength)})`;
+        documents.push(docObj);
+        sourceDocsById.set(docObj.id, docObj);
+        addedCount++;
+        addedPages += pdfDoc.numPages;
+        updateLoadingProgress(i + 1, entries.length, 'ファイル');
       }
 
       if (myLoadToken !== loadToken) return;
 
-      updateExportButtonsDisabled();
-      updateSummaryUI();
+      if (opts.fromCache) {
+        const totalBytes = documents.reduce((s, d) => s + d.size, 0);
+        cacheStatusText = `復元済 (${formatBytes(totalBytes)})`;
+      } else {
+        await persistDocumentsToCache();
+      }
+
+      updateActionButtonsState();
       await renderLayout();
 
-      if (!opts.fromCache) {
-        cacheLastPdf(keptBuffer, fileName)
-          .then(() => updateSummaryUI())
-          .catch(() => {});
-      }
-
       if (myLoadToken !== loadToken) return;
 
       if (opts.fromCache) {
-        notify('前回のPDFをキャッシュから復元しました', 'info');
-      } else {
-        notify(`${fileName} (${originalPdfDoc.numPages}ページ) を読み込みました`, 'success');
+        notify(`${addedCount}件のPDFをキャッシュから復元しました`, 'info');
+      } else if (addedCount === 1) {
+        notify(`${entries[0].name} (${addedPages}ページ) を追加しました`, 'success');
+      } else if (addedCount > 1) {
+        notify(`${addedCount}件のPDF (計${addedPages}ページ) を読み込みました`, 'success');
       }
     } catch (err) {
       console.error(err);
-      if (myLoadToken === loadToken) {
-        if (!opts.fromCache) {
-          notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
-        }
-        hideLoading();
-      }
+      if (!opts.fromCache) notify('PDFの読み込みに失敗しました。ファイルを確認してください。', 'error');
+      hideLoading();
     }
   }
 
-  async function handleFile(file) {
-    if (!file) return;
-    const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
-    if (!isPdf) {
+  async function handleFiles(fileList) {
+    if (!fileList || fileList.length === 0) return;
+    const validFiles = Array.from(fileList).filter(
+      (f) => f && (f.type === 'application/pdf' || /\.pdf$/i.test(f.name))
+    );
+    if (validFiles.length === 0) {
       notify('PDFファイルを選択してください。', 'warn');
       return;
     }
-    const buffer = await file.arrayBuffer();
-    await loadPdfFromBuffer(buffer, file.name, { fromCache: false });
+
+    const entries = [];
+    for (const file of validFiles) {
+      entries.push({ buffer: await file.arrayBuffer(), name: file.name });
+    }
+    await loadPdfEntries(entries, { fromCache: false });
   }
 
-  // Deleted Pages Tray
-  function restoreDeletedItem(item) {
-    deletedPages = deletedPages.filter((x) => x !== item);
-    let insertIdx = pageMapping.length;
-    for (let i = 0; i < pageMapping.length; i++) {
-      if (pageMapping[i].type === 'page' && pageMapping[i].originalOrder > item.originalOrder) {
-        insertIdx = i;
-        break;
-      }
+  function computeAllDocuments() {
+    const map = new Map();
+    for (const doc of documents) {
+      map.set(doc.id, Model.computeDocSheets(doc, 2, pageRangeStr, { a3Mode: true }));
     }
-    pageMapping.splice(insertIdx, 0, {
-      type: 'page',
-      pageIndex: item.pageIndex,
-      originalOrder: item.originalOrder,
-      isA3Full: Boolean(item.isA3Full)
+    return map;
+  }
+
+  function scrollToPreviewTarget(selector) {
+    const el = previewContainer.querySelector(selector);
+    if (!el) return;
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const flashClass = el.classList.contains('slot') ? 'slot-flash' : 'sheet-flash';
+    el.classList.add(flashClass);
+    setTimeout(() => el.classList.remove(flashClass), 900);
+  }
+
+  function refreshExplorer(computedByDocId) {
+    ExplorerUI.renderExplorerTree({
+      Model,
+      container: explorerTreeEl,
+      documents,
+      computedByDocId,
+      slotsPerSheet: 2,
+      a3Mode: true,
+      searchQuery: explorerSearchQuery,
+      selectedKey,
+      formatBytes,
+      callbacks: {
+        onTreeChanged: () => refreshExplorer(computeAllDocuments()),
+        onSelect: (key, selector) => {
+          selectedKey = key;
+          if (explorerTreeEl) {
+            explorerTreeEl.querySelectorAll('.n1-exp-row.is-selected').forEach((el) => el.classList.remove('is-selected'));
+            let targetRow = null;
+            if (key.startsWith('doc:')) {
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-doc[data-doc-id="${key.slice(4)}"]`);
+            } else if (key.startsWith('sheet:')) {
+              const parts = key.split(':');
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-sheet[data-doc-id="${parts[1]}"][data-sheet-idx="${parts[2]}"]`);
+            } else if (key.startsWith('item:')) {
+              targetRow = explorerTreeEl.querySelector(`.n1-exp-row.is-item[data-item-uid="${key.slice(5)}"]`);
+            }
+            if (targetRow) targetRow.classList.add('is-selected');
+          }
+          if (selector) scrollToPreviewTarget(selector);
+        },
+        onMoveDoc: async (fromIdx, toIdx, pos) => {
+          if (Model.reorderDocuments(documents, fromIdx, toIdx, pos)) {
+            await persistDocumentsToCache();
+            scheduleRender(0);
+          }
+        },
+        onRemoveDoc: (docId) => removeDocument(docId),
+        onMoveSheet: (doc, fromS, toS, pos) => {
+          if (Model.reorderSheetInDoc(doc, 2, pageRangeStr, fromS, toS, pos, { a3Mode: true })) {
+            scheduleRender(0);
+          }
+        },
+        onMoveItem: (doc, fromUid, toUid, pos) => {
+          if (Model.moveItemInDoc(doc, fromUid, toUid, pos)) scheduleRender(0);
+        },
+        onMoveItemAcrossDocs: (fromDocId, fromUid, toDocId, toUid, pos) => {
+          if (Model.moveItemAcrossDocs(documents, fromDocId, fromUid, toDocId, toUid, pos)) {
+            pruneUnusedSources();
+            scheduleRender(0);
+          }
+        },
+        onAppendItemToDoc: (fromDocId, fromUid, toDocId) => {
+          if (Model.appendItemToDoc(documents, fromDocId, fromUid, toDocId)) {
+            pruneUnusedSources();
+            scheduleRender(0);
+          }
+        },
+        onMoveItemOffset: (doc, uid, delta) => {
+          if (Model.moveItemByOffset(doc, uid, delta)) scheduleRender(0);
+        },
+        onToggleA3Full: (doc, uid) => {
+          if (Model.toggleA3FullItem(doc, uid)) scheduleRender(0);
+        },
+        onDuplicateItem: (doc, uid) => {
+          Model.duplicateItem(doc, uid);
+          scheduleRender(0);
+        },
+        onInsertBlank: (doc, uid) => {
+          Model.insertBlankBefore(doc, uid);
+          scheduleRender(0);
+        },
+        onToggleHideItem: (doc, uid) => {
+          Model.toggleHideItem(doc, uid);
+          scheduleRender(0);
+        },
+        onRemoveItem: (doc, uid) => {
+          Model.removeItem(doc, uid);
+          pruneUnusedSources();
+          scheduleRender(0);
+        }
+      }
     });
   }
 
-  function updateDeletedPagesTray() {
-    deletedPagesList.innerHTML = '';
-    deletedPages.sort((a, b) => a.originalOrder - b.originalOrder);
+  function updateActionButtonsState() {
+    const hasDocs = documents.length > 0;
+    const exportDisabled = isExporting || !hasDocs;
+    [btnExportTop, btnExport, btnExportDrawer, btnPrint, btnPrintDrawer].forEach((btn) => {
+      if (btn) btn.disabled = exportDisabled;
+    });
+    if (btnClearAll) btnClearAll.disabled = !hasDocs || isExporting;
+    if (btnClearDrawer) btnClearDrawer.disabled = !hasDocs || isExporting;
+    if (btnOpenFileLabel) btnOpenFileLabel.textContent = hasDocs ? 'PDFを追加' : 'PDFを開く';
+  }
 
-    if (deletedPages.length === 0) {
-      deletedPagesGroup.classList.add('hidden');
+  function updateSummaryUI(computedByDocId) {
+    const oriLabel = a3Orientation === 'Portrait' ? 'A3縦 (上下2面)' : 'A3横 (左右2面)';
+    const shortOri = a3Orientation === 'Portrait' ? 'A3縦' : 'A3横';
+    summaryRange.textContent = pageRangeStr.trim() ? pageRangeStr.trim() : '全ページ';
+    summaryCache.textContent = cacheStatusText;
+
+    if (documents.length === 0) {
+      sheetSummaryBadge.textContent = 'PDF未読込';
+      sheetSummaryBadge.classList.remove('t3-badge-accent');
+      summaryFilename.textContent = '未読込';
+      summaryFilename.title = '';
+      summaryPages.textContent = '—';
+      summarySheets.textContent = '—';
+      summaryLayout.textContent = oriLabel;
+      if (explorerHiddenBanner) explorerHiddenBanner.classList.add('hidden');
+      if (explorerFooterHint) explorerFooterHint.classList.add('hidden');
       return;
     }
 
-    deletedPagesGroup.classList.remove('hidden');
-    const frag = document.createDocumentFragment();
-    deletedPages.forEach((item) => {
-      const chip = document.createElement('div');
-      chip.className = 'deleted-item';
+    let totalSourcePages = 0;
+    let activePages = 0;
+    let totalSheets = 0;
+    let totalHidden = 0;
+    let totalA3Full = 0;
 
-      const label = document.createElement('span');
-      label.textContent = `P.${item.pageIndex + 1}`;
-      chip.appendChild(label);
+    for (const doc of documents) {
+      totalSourcePages += doc.numPages;
+      const info = computedByDocId.get(doc.id);
+      if (info) {
+        activePages += info.activePageCount;
+        totalHidden += info.hiddenCount;
+        totalA3Full += info.a3FullCount || 0;
+        totalSheets += info.sheets.filter((s) => s.visibleItems.length > 0).length;
+      }
+    }
 
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'btn-restore';
-      btn.textContent = '復元';
-      btn.addEventListener('click', () => {
-        restoreDeletedItem(item);
-        updateDeletedPagesTray();
-        scheduleRender(0);
-      });
-      chip.appendChild(btn);
-      frag.appendChild(chip);
+    const extra = totalA3Full > 0 ? ` · 全画面${totalA3Full}` : '';
+    sheetSummaryBadge.textContent = documents.length > 1
+      ? `${documents.length}ファイル · ${activePages}頁 → ${totalSheets}枚 (${shortOri}${extra})`
+      : `${activePages}頁 → ${totalSheets}枚 (${shortOri}${extra})`;
+    sheetSummaryBadge.classList.add('t3-badge-accent');
+
+    if (documents.length === 1) {
+      summaryFilename.textContent = documents[0].name;
+      summaryFilename.title = documents[0].name;
+    } else {
+      summaryFilename.textContent = `${documents.length}ファイル (${documents.map((d) => d.name).join(', ')})`;
+      summaryFilename.title = documents.map((d) => d.name).join('\n');
+    }
+    summaryPages.textContent = `${activePages} / ${totalSourcePages} ページ`;
+    summarySheets.textContent = `${totalSheets} シート`;
+    summaryLayout.textContent = totalA3Full > 0 ? `${shortOri} · 全画面${totalA3Full}頁` : oriLabel;
+
+    if (explorerHiddenBanner && explorerHiddenCount) {
+      if (totalHidden > 0) {
+        explorerHiddenCount.textContent = `除外中: ${totalHidden}頁`;
+        explorerHiddenBanner.classList.remove('hidden');
+      } else {
+        explorerHiddenBanner.classList.add('hidden');
+      }
+    }
+    if (explorerFooterHint) {
+      explorerFooterHint.classList.remove('hidden');
+    }
+  }
+
+  function renderEmptyCanvas() {
+    previewContainer.innerHTML = `
+      <div class="t3-empty-canvas">
+        <div class="t3-empty-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="5" rx="2"/><path d="M12 5v14"/></svg>
+        </div>
+        <h2 class="t3-empty-title">A3拡大・見開きPDFを開始</h2>
+        <p class="t3-empty-desc">PDFをドロップするとA3用紙に最適な向きで自動割付します。<br>ページ単位で「A3全画面」や「複製」、複数PDFのページ移動も可能です。</p>
+        <div class="n1-empty-actions">
+          <button type="button" id="empty-select-btn" class="t3-btn t3-btn-primary">PDFを開く (複数選択可)</button>
+        </div>
+      </div>
+    `;
+    const btn = document.getElementById('empty-select-btn');
+    if (btn) btn.addEventListener('click', () => fileInput.click());
+  }
+
+  function updateUIZoom() {
+    previewContainer.style.setProperty('--ui-zoom', String(uiZoom));
+    if (!('zoom' in document.body.style)) {
+      previewContainer.style.transform = `scale(${uiZoom})`;
+      previewContainer.style.marginBottom = `${60 * uiZoom}px`;
+    }
+    previewZoomLevel.textContent = `${Math.round(uiZoom * 100)}%`;
+  }
+
+  function applyImageTransform(img) {
+    const baseScale = parseFloat(img.dataset.baseScale || '1') || 1;
+    const rotateDeg = parseInt(img.dataset.rotate || '0', 10) || 0;
+    const finalScale = globalScale * baseScale;
+    img.style.transform = rotateDeg !== 0
+      ? `scale(${finalScale}) rotate(${rotateDeg}deg)`
+      : `scale(${finalScale})`;
+  }
+
+  function scheduleScaleUpdate() {
+    if (scaleRafId !== null) return;
+    scaleRafId = requestAnimationFrame(() => {
+      scaleRafId = null;
+      previewContainer.querySelectorAll('.page-preview-img').forEach(applyImageTransform);
     });
-    deletedPagesList.appendChild(frag);
+  }
+
+  function scheduleRender(debounceMs = 0) {
+    saveSettings();
+    if (documents.length === 0) {
+      updateSummaryUI(new Map());
+      return;
+    }
+    if (renderDebounceTimer !== null) {
+      clearTimeout(renderDebounceTimer);
+      renderDebounceTimer = null;
+    }
+    if (renderRafId !== null) {
+      cancelAnimationFrame(renderRafId);
+      renderRafId = null;
+    }
+
+    const trigger = () => {
+      renderRafId = requestAnimationFrame(() => {
+        renderRafId = null;
+        renderLayout();
+      });
+    };
+
+    if (debounceMs > 0) {
+      renderDebounceTimer = setTimeout(() => {
+        renderDebounceTimer = null;
+        trigger();
+      }, debounceMs);
+    } else {
+      trigger();
+    }
   }
 
   // Decode uncached pages with bounded concurrency
-  async function ensurePagesCached(uniqueIndices, myToken) {
-    const uncached = uniqueIndices.filter((idx) => !pageBitmapCache.has(getCacheKey(idx)));
+  async function ensurePagesCached(tasks, totalActivePages, myToken) {
+    const uncached = tasks.filter((t) => !pageBitmapCache.has(getCacheKey(t.doc.id, t.pageIndex)));
     if (uncached.length === 0) {
       if (myToken === renderToken) hideLoading();
       return true;
     }
 
-    showLoading(uncached.length, 'ページプレビューを生成中...');
+    const title = totalActivePages > tasks.length
+      ? `先頭プレビューを生成中...（全${totalActivePages}頁中の先頭）`
+      : 'ページプレビューを生成中...';
+    showLoading(uncached.length, title, { unit: '頁' });
     let completed = 0;
     let cursor = 0;
 
     async function worker() {
       while (cursor < uncached.length) {
         if (myToken !== renderToken) return;
-        const idx = uncached[cursor++];
+        const task = uncached[cursor++];
         try {
-          await getCachedPageBitmap(idx);
+          await getCachedPageBitmap(task.doc, task.pageIndex);
         } catch (err) {
-          console.error(`Page ${idx + 1} render error:`, err);
+          console.error(`Doc ${task.doc.name} page ${task.pageIndex + 1} render error:`, err);
         }
         completed++;
         if (myToken === renderToken) {
-          updateLoadingProgress(completed, uncached.length);
+          updateLoadingProgress(completed, uncached.length, '頁');
         }
       }
     }
@@ -901,13 +959,26 @@
     applyImageTransform(img);
   }
 
-  async function hydrateLazyImage(img, myToken) {
+  function pumpLazyQueue() {
+    while (activeLazyWorkers < MAX_LAZY_CONCURRENCY && lazyQueue.length > 0) {
+      const job = lazyQueue.shift();
+      activeLazyWorkers++;
+      runLazyJob(job).finally(() => {
+        activeLazyWorkers--;
+        pumpLazyQueue();
+      });
+    }
+  }
+
+  async function runLazyJob({ img, myToken }) {
     if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    const docId = img.dataset.docId || '';
     const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
-    if (!Number.isFinite(pageIndex)) return;
+    const doc = getSourceDoc(docId);
+    if (!doc || !Number.isFinite(pageIndex)) return;
     img.dataset.loaded = '1';
     try {
-      const entry = await getCachedPageBitmap(pageIndex);
+      const entry = await getCachedPageBitmap(doc, pageIndex);
       if (myToken !== renderToken || !entry || !entry.url) return;
       const slotW = parseFloat(img.dataset.slotW || '1') || 1;
       const slotH = parseFloat(img.dataset.slotH || '1') || 1;
@@ -915,29 +986,53 @@
       if (img.parentElement) img.parentElement.classList.remove('is-loading');
     } catch (err) {
       img.dataset.loaded = '0';
-      console.error(`Lazy A3 page ${pageIndex + 1} render error:`, err);
+      console.error(`Lazy A3 doc ${doc.name} page ${pageIndex + 1} render error:`, err);
     }
   }
 
-  // Render Layout
+  function hydrateLazyImage(img, myToken) {
+    if (myToken !== renderToken || img.dataset.loaded === '1') return;
+    lazyQueue.push({ img, myToken });
+    pumpLazyQueue();
+  }
+
+  // Render Layout + Explorer
   async function renderLayout() {
-    if (!originalPdfDoc) return;
+    if (documents.length === 0) {
+      disconnectLazyObserver();
+      renderEmptyCanvas();
+      refreshExplorer(new Map());
+      updateSummaryUI(new Map());
+      return;
+    }
+
     const myToken = ++renderToken;
     disconnectLazyObserver();
+    const computedByDocId = computeAllDocuments();
 
-    const activeEntries = getActiveEntries();
-    const uniqueIndices = [];
+    const decodeTasks = [];
     const seen = new Set();
-    for (let i = 0; i < activeEntries.length; i++) {
-      const item = activeEntries[i].item;
-      if (item.type === 'page' && !seen.has(item.pageIndex)) {
-        seen.add(item.pageIndex);
-        uniqueIndices.push(item.pageIndex);
+    for (const doc of documents) {
+      const info = computedByDocId.get(doc.id);
+      if (!info) continue;
+      for (const sheet of info.sheets) {
+        for (const entry of sheet.visibleItems) {
+          if (entry.item.type === 'page') {
+            const srcId = entry.item.sourceDocId || doc.id;
+            const srcDoc = getSourceDoc(srcId);
+            if (!srcDoc) continue;
+            const k = `${srcId}:${entry.item.pageIndex}`;
+            if (!seen.has(k)) {
+              seen.add(k);
+              decodeTasks.push({ doc: srcDoc, pageIndex: entry.item.pageIndex });
+            }
+          }
+        }
       }
     }
 
-    const eagerIndices = uniqueIndices.slice(0, INITIAL_EAGER_PAGES);
-    const ok = await ensurePagesCached(eagerIndices, myToken);
+    const eagerTasks = decodeTasks.slice(0, INITIAL_EAGER_PAGES);
+    const ok = await ensurePagesCached(eagerTasks, decodeTasks.length, myToken);
     if (!ok || myToken !== renderToken) return;
 
     const physicalW = a3Orientation === 'Portrait' ? 297 : 420;
@@ -946,172 +1041,204 @@
     const sheetVisualHeight = sheetVisualWidth * (physicalH / physicalW);
     const pxPerMm = sheetVisualWidth / physicalW;
 
-    const sheets = packSheets(activeEntries);
-    if (sheets.length === 0) sheets.push([]);
-
-    // Pre-compute duplicate occurrence count per mapIndex
-    const seenCounts = new Map();
-    const copyIndexAt = new Array(pageMapping.length).fill(1);
-    for (let k = 0; k < pageMapping.length; k++) {
-      if (pageMapping[k].type === 'page') {
-        const nextCount = (seenCounts.get(pageMapping[k].pageIndex) || 0) + 1;
-        seenCounts.set(pageMapping[k].pageIndex, nextCount);
-        copyIndexAt[k] = nextCount;
-      }
-    }
-
     const frag = document.createDocumentFragment();
-    const sheetInfos = [];
     const lazyImages = [];
+    const showDocBanners = documents.length > 1;
 
-    for (let s = 0; s < sheets.length; s++) {
-      const sheetItems = sheets[s];
-      const isA3Sheet = sheetItems.length === 1 && sheetItems[0].isA3Full;
-      const cols = isA3Sheet ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
-      const rows = isA3Sheet ? 1 : (a3Orientation === 'Portrait' ? 2 : 1);
+    for (const doc of documents) {
+      const info = computedByDocId.get(doc.id);
+      if (!info) continue;
+      const visibleSheets = info.sheets.filter((s) => s.visibleItems.length > 0);
 
-      const wrapperEl = document.createElement('div');
-      wrapperEl.className = 'sheet-wrapper';
-      wrapperEl.id = `sheet-${s + 1}`;
+      if (showDocBanners) {
+        const banner = document.createElement('div');
+        banner.className = 'n1-doc-divider';
+        banner.dataset.docSection = doc.id;
 
-      const metaEl = document.createElement('div');
-      metaEl.className = 'sheet-meta';
-      const modeTag = isA3Sheet ? 'A3 全画面 (1面)' : (a3Orientation === 'Portrait' ? 'A3縦 · 上下2面' : 'A3横 · 左右2面');
-      metaEl.innerHTML = `<span>シート ${s + 1} / ${sheets.length}</span><span>${modeTag}</span>`;
-      wrapperEl.appendChild(metaEl);
-
-      const sheetEl = document.createElement('div');
-      sheetEl.className = 'sheet';
-      sheetEl.style.width = `${sheetVisualWidth}px`;
-      sheetEl.style.height = `${sheetVisualHeight}px`;
-      sheetEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
-      sheetEl.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
-      sheetEl.style.gridAutoFlow = 'row';
-      const padPx = globalPaddingMm * pxPerMm;
-      sheetEl.style.padding = `${padPx}px`;
-      sheetEl.style.gap = (!isA3Sheet && cellGapMm > 0) ? `${cellGapMm * pxPerMm}px` : '0px';
-
-      const pageNumsInSheet = [];
-
-      for (let i = 0; i < sheetItems.length; i++) {
-        const slotItem = sheetItems[i];
-        const mapIndex = slotItem._mapIndex;
-        const originalRef = slotItem._ref;
-
-        const slotEl = document.createElement('div');
-        slotEl.className = 'slot';
-
-        if (dividerEnabled && !isA3Sheet && i === 0) {
-          if (a3Orientation === 'Landscape') slotEl.classList.add('divider-right');
-          else slotEl.classList.add('divider-bottom');
+        const left = document.createElement('span');
+        left.className = 'n1-doc-divider-left';
+        left.innerHTML = ExplorerUI.ICONS.pdf;
+        const svg = left.querySelector('svg');
+        if (svg) {
+          svg.style.width = '14px';
+          svg.style.height = '14px';
+          svg.style.color = 'var(--t3-danger)';
         }
+        const nameEl = document.createElement('span');
+        nameEl.className = 'n1-doc-divider-name';
+        nameEl.textContent = doc.name;
+        left.appendChild(nameEl);
 
-        const overlayEl = document.createElement('div');
-        overlayEl.className = 'slot-overlay';
+        const metaEl = document.createElement('span');
+        metaEl.className = 'n1-doc-divider-meta';
+        metaEl.textContent = `${info.activePageCount}頁 → ${visibleSheets.length}シート`;
 
-        if (slotItem && slotItem.type !== 'ghost-blank') {
-          if (slotItem.type === 'page') {
-            pageNumsInSheet.push(slotItem.pageIndex + 1);
-            const cached = pageBitmapCache.get(getCacheKey(slotItem.pageIndex));
-            const img = document.createElement('img');
-            img.className = 'page-preview-img';
-            img.alt = `ページ ${slotItem.pageIndex + 1}`;
-            img.dataset.baseScale = '1';
-            img.dataset.rotate = '0';
-
-            const slotW = (physicalW - globalPaddingMm * 2 - (cols > 1 ? cellGapMm : 0)) / cols;
-            const slotH = (physicalH - globalPaddingMm * 2 - (rows > 1 ? cellGapMm : 0)) / rows;
-            if (cached && cached.url) {
-              applyBitmapToSlotImage(img, cached, slotW, slotH);
-              img.dataset.loaded = '1';
-            } else {
-              img.dataset.pageIndex = String(slotItem.pageIndex);
-              img.dataset.slotW = String(slotW);
-              img.dataset.slotH = String(slotH);
-              applyImageTransform(img);
-              slotEl.classList.add('is-loading');
-              lazyImages.push(img);
-            }
-            slotEl.appendChild(img);
-
-            const numOverlay = document.createElement('div');
-            numOverlay.className = 'page-number-overlay';
-            numOverlay.textContent = String(slotItem.pageIndex + 1);
-            slotEl.appendChild(numOverlay);
-
-            const copyCount = copyIndexAt[mapIndex] || 1;
-            if (copyCount > 1) {
-              const badge = document.createElement('div');
-              badge.className = 'copy-badge';
-              badge.textContent = `複製 [${copyCount}]`;
-              slotEl.appendChild(badge);
-              img.classList.add('is-duplicate');
-            }
-
-            const tbContent = slotToolbarTemplate.content.cloneNode(true);
-            const btnA3Toggle = tbContent.querySelector('.btn-a3-toggle');
-            if (slotItem.isA3Full) {
-              btnA3Toggle.textContent = 'A4に戻す';
-              btnA3Toggle.classList.add('is-active');
-            } else {
-              btnA3Toggle.textContent = 'A3表示';
-            }
-            btnA3Toggle.addEventListener('click', () => {
-              originalRef.isA3Full = !originalRef.isA3Full;
-              scheduleRender(0);
-            });
-            tbContent.querySelector('.btn-duplicate').addEventListener('click', () => {
-              pageMapping.splice(mapIndex + 1, 0, {
-                type: 'page',
-                pageIndex: slotItem.pageIndex,
-                originalOrder: slotItem.originalOrder,
-                isA3Full: Boolean(slotItem.isA3Full)
-              });
-              scheduleRender(0);
-            });
-            tbContent.querySelector('.btn-skip').addEventListener('click', () => {
-              const removed = pageMapping.splice(mapIndex, 1)[0];
-              deletedPages.push({
-                pageIndex: removed.pageIndex,
-                originalOrder: removed.originalOrder,
-                isA3Full: Boolean(removed.isA3Full)
-              });
-              updateDeletedPagesTray();
-              scheduleRender(0);
-            });
-            tbContent.querySelector('.btn-blank').addEventListener('click', () => {
-              pageMapping.splice(mapIndex, 0, { type: 'blank' });
-              scheduleRender(0);
-            });
-            overlayEl.appendChild(tbContent);
-          } else if (slotItem.type === 'blank') {
-            slotEl.classList.add('is-skipped');
-            const tbContent = emptySlotToolbarTemplate.content.cloneNode(true);
-            tbContent.querySelector('.btn-remove-blank').addEventListener('click', () => {
-              pageMapping.splice(mapIndex, 1);
-              scheduleRender(0);
-            });
-            overlayEl.appendChild(tbContent);
-          }
-        } else if (slotItem && slotItem.type === 'ghost-blank') {
-          slotEl.classList.add('is-ghost');
-        } else {
-          slotEl.classList.add('is-skipped');
-        }
-
-        slotEl.appendChild(overlayEl);
-        sheetEl.appendChild(slotEl);
+        banner.append(left, metaEl);
+        frag.appendChild(banner);
       }
 
-      sheetInfos.push({ sheetIndex: s, isA3Full: isA3Sheet, pageNums: pageNumsInSheet });
-      wrapperEl.appendChild(sheetEl);
-      frag.appendChild(wrapperEl);
+      if (visibleSheets.length === 0) {
+        const emptyNotice = document.createElement('div');
+        emptyNotice.className = 'n1-doc-divider';
+        emptyNotice.id = `sheet-${doc.id}-0`;
+        emptyNotice.textContent = `${doc.name}: 表示可能なページがありません（すべて除外または範囲外）`;
+        frag.appendChild(emptyNotice);
+        continue;
+      }
+
+      for (let s = 0; s < info.sheets.length; s++) {
+        const sheet = info.sheets[s];
+        if (sheet.visibleItems.length === 0) continue;
+
+        const isA3Sheet = Boolean(sheet.isA3FullSheet);
+        const cols = isA3Sheet ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
+        const rows = isA3Sheet ? 1 : (a3Orientation === 'Portrait' ? 2 : 1);
+
+        const wrapperEl = document.createElement('div');
+        wrapperEl.className = 'sheet-wrapper';
+        wrapperEl.id = `sheet-${doc.id}-${sheet.sheetIndexInDoc}`;
+
+        const metaEl = document.createElement('div');
+        metaEl.className = 'sheet-meta';
+        const origNo = sheet.originalSheetNo || (sheet.sheetIndexInDoc + 1);
+        const orderSuffix = origNo !== sheet.sheetIndexInDoc + 1 ? ` (出力順 #${sheet.sheetIndexInDoc + 1})` : '';
+        const leftLabel = showDocBanners
+          ? `${doc.name} · シート ${origNo}${orderSuffix}`
+          : `シート ${origNo} / ${info.sheets.length}${orderSuffix}`;
+        const modeTag = isA3Sheet
+          ? 'A3 全画面 (1面)'
+          : (a3Orientation === 'Portrait' ? 'A3縦 · 上下2面' : 'A3横 · 左右2面');
+        metaEl.innerHTML = `<span>${leftLabel}</span><span>${modeTag}</span>`;
+        wrapperEl.appendChild(metaEl);
+
+        const sheetEl = document.createElement('div');
+        sheetEl.className = 'sheet';
+        sheetEl.style.width = `${sheetVisualWidth}px`;
+        sheetEl.style.height = `${sheetVisualHeight}px`;
+        sheetEl.style.gridTemplateColumns = `repeat(${cols}, 1fr)`;
+        sheetEl.style.gridTemplateRows = `repeat(${rows}, 1fr)`;
+        sheetEl.style.gridAutoFlow = 'row';
+        const padPx = globalPaddingMm * pxPerMm;
+        sheetEl.style.padding = `${padPx}px`;
+        sheetEl.style.gap = (!isA3Sheet && cellGapMm > 0) ? `${cellGapMm * pxPerMm}px` : '0px';
+
+        const totalSlots = isA3Sheet ? 1 : 2;
+        const slotW = (physicalW - globalPaddingMm * 2 - (cols > 1 ? cellGapMm : 0)) / cols;
+        const slotH = (physicalH - globalPaddingMm * 2 - (rows > 1 ? cellGapMm : 0)) / rows;
+
+        for (let i = 0; i < totalSlots; i++) {
+          const entry = sheet.visibleItems[i] || null;
+          const slotEl = document.createElement('div');
+          slotEl.className = 'slot';
+
+          if (dividerEnabled && !isA3Sheet && i === 0) {
+            if (a3Orientation === 'Landscape') slotEl.classList.add('divider-right');
+            else slotEl.classList.add('divider-bottom');
+          }
+
+          const overlayEl = document.createElement('div');
+          overlayEl.className = 'slot-overlay';
+
+          if (entry && entry.item) {
+            const item = entry.item;
+            slotEl.dataset.itemUid = item.uid;
+            if (item.type === 'page') {
+              const srcId = item.sourceDocId || doc.id;
+              const srcDoc = getSourceDoc(srcId);
+              const cached = srcDoc ? pageBitmapCache.get(getCacheKey(srcId, item.pageIndex)) : null;
+
+              const img = document.createElement('img');
+              img.className = 'page-preview-img';
+              img.alt = `ページ ${item.pageIndex + 1}`;
+              img.dataset.baseScale = '1';
+              img.dataset.rotate = '0';
+
+              if (cached && cached.url) {
+                applyBitmapToSlotImage(img, cached, slotW, slotH);
+                img.dataset.loaded = '1';
+              } else {
+                img.dataset.docId = srcId;
+                img.dataset.pageIndex = String(item.pageIndex);
+                img.dataset.slotW = String(slotW);
+                img.dataset.slotH = String(slotH);
+                applyImageTransform(img);
+                slotEl.classList.add('is-loading');
+                lazyImages.push(img);
+              }
+              slotEl.appendChild(img);
+
+              const numOverlay = document.createElement('div');
+              numOverlay.className = 'page-number-overlay';
+              numOverlay.textContent = String(item.pageIndex + 1);
+              slotEl.appendChild(numOverlay);
+
+              if (entry.isForeign && item.sourceDocName) {
+                const srcBadge = document.createElement('div');
+                srcBadge.className = 'slot-source-badge';
+                srcBadge.textContent = ExplorerUI.formatShortSourceName(item.sourceDocName, 14);
+                srcBadge.title = `元PDF: ${item.sourceDocName}`;
+                slotEl.appendChild(srcBadge);
+              }
+
+              if (entry.copyNumber > 1) {
+                const badge = document.createElement('div');
+                badge.className = 'copy-badge';
+                badge.textContent = `複製 [${entry.copyNumber}]`;
+                slotEl.appendChild(badge);
+                img.classList.add('is-duplicate');
+              }
+
+              const tbContent = slotToolbarTemplate.content.cloneNode(true);
+              const btnA3Toggle = tbContent.querySelector('.btn-a3-toggle');
+              if (item.isA3Full) {
+                btnA3Toggle.textContent = 'A4に戻す';
+                btnA3Toggle.classList.add('is-active');
+              } else {
+                btnA3Toggle.textContent = 'A3表示';
+              }
+              btnA3Toggle.addEventListener('click', () => {
+                Model.toggleA3FullItem(doc, item.uid);
+                scheduleRender(0);
+              });
+              tbContent.querySelector('.btn-duplicate').addEventListener('click', () => {
+                Model.duplicateItem(doc, item.uid);
+                scheduleRender(0);
+              });
+              tbContent.querySelector('.btn-skip').addEventListener('click', () => {
+                Model.toggleHideItem(doc, item.uid);
+                scheduleRender(0);
+              });
+              tbContent.querySelector('.btn-blank').addEventListener('click', () => {
+                Model.insertBlankBefore(doc, item.uid);
+                scheduleRender(0);
+              });
+              overlayEl.appendChild(tbContent);
+            } else if (item.type === 'blank') {
+              slotEl.classList.add('is-skipped');
+              const tbContent = emptySlotToolbarTemplate.content.cloneNode(true);
+              tbContent.querySelector('.btn-remove-blank').addEventListener('click', () => {
+                Model.removeItem(doc, item.uid);
+                scheduleRender(0);
+              });
+              overlayEl.appendChild(tbContent);
+            }
+          } else {
+            slotEl.classList.add('is-ghost');
+          }
+
+          slotEl.appendChild(overlayEl);
+          sheetEl.appendChild(slotEl);
+        }
+
+        wrapperEl.appendChild(sheetEl);
+        frag.appendChild(wrapperEl);
+      }
     }
 
     if (myToken !== renderToken) return;
     previewContainer.replaceChildren(frag);
-    updateDeletedPagesTray();
-    updateSummaryUI(sheetInfos);
+    refreshExplorer(computedByDocId);
+    updateSummaryUI(computedByDocId);
 
     if (lazyImages.length > 0) {
       if (typeof IntersectionObserver === 'function') {
@@ -1135,13 +1262,13 @@
     }
   }
 
-  // Vector-preserving A3 PDF Export via pdf-lib
+  // Vector-preserving A3 PDF Export via pdf-lib (supports multi-PDF & cross-PDF moves)
   async function createFinalPdfBlob() {
-    if (!currentPdfBuffer || !originalPdfDoc) return null;
+    if (documents.length === 0) return null;
 
     const { PDFDocument, degrees, rgb } = window.PDFLib;
     const finalDoc = await PDFDocument.create();
-    const srcDoc = await PDFDocument.load(currentPdfBuffer.slice(0));
+    const computedByDocId = computeAllDocuments();
 
     const A3_W = 841.89;
     const A3_H = 1190.55;
@@ -1157,19 +1284,27 @@
       throw new Error('余白が大きすぎるため出力領域を確保できません。余白を減らしてください。');
     }
 
-    const sheets = packSheets(getActiveEntries());
-    const pageVariationsNeeded = new Set();
+    const allSheets = [];
+    const variationsBySrcId = new Map();
 
-    sheets.forEach((sheetItems) => {
-      const isA3Sheet = sheetItems.length === 1 && sheetItems[0].isA3Full;
-      sheetItems.forEach((item) => {
-        if (item.type === 'page') {
-          pageVariationsNeeded.add(`${item.pageIndex}_${isA3Sheet}`);
+    for (const doc of documents) {
+      const info = computedByDocId.get(doc.id);
+      if (!info) continue;
+      for (const sheet of info.sheets) {
+        if (sheet.visibleItems.length === 0) continue;
+        const isA3Sheet = Boolean(sheet.isA3FullSheet);
+        allSheets.push({ doc, sheet, isA3Sheet });
+        for (const entry of sheet.visibleItems) {
+          if (entry.item.type === 'page') {
+            const srcId = entry.item.sourceDocId || doc.id;
+            if (!variationsBySrcId.has(srcId)) variationsBySrcId.set(srcId, new Set());
+            variationsBySrcId.get(srcId).add(`${entry.item.pageIndex}_${isA3Sheet}`);
+          }
         }
-      });
-    });
+      }
+    }
 
-    if (pageVariationsNeeded.size === 0) return null;
+    if (allSheets.length === 0 || variationsBySrcId.size === 0) return null;
 
     const checkExportCancelled = () => {
       if (exportCancelled) {
@@ -1179,78 +1314,92 @@
       }
     };
 
-    const variations = Array.from(pageVariationsNeeded);
+    const totalVariations = Array.from(variationsBySrcId.values()).reduce((sum, s) => sum + s.size, 0);
     setLoadingStage(
       'ソースPDFを解析・埋め込み中...',
-      `対象 ${variations.length} ページ → 出力 ${sheets.length} シート`,
+      `対象 ${totalVariations} ページ → 出力 ${allSheets.length} シート`,
       10
     );
     await new Promise((r) => setTimeout(r, 0));
     checkExportCancelled();
 
-    const srcPages = [];
-    const boundingBoxes = [];
-    const metaList = [];
-    for (const variation of variations) {
-      const [pageIndexStr, isA3Str] = variation.split('_');
-      const idx = parseInt(pageIndexStr, 10);
-      const isA3Full = isA3Str === 'true';
+    const embeddedCache = new Map();
+    const srcEntries = Array.from(variationsBySrcId.entries());
+    for (let dIdx = 0; dIdx < srcEntries.length; dIdx++) {
+      checkExportCancelled();
+      const [srcId, varSet] = srcEntries[dIdx];
+      const doc = getSourceDoc(srcId);
+      if (!doc || !doc.buffer) continue;
+      const srcDoc = await PDFDocument.load(doc.buffer.slice(0));
+      const variations = Array.from(varSet);
+      const srcPages = [];
+      const boundingBoxes = [];
+      const metaList = [];
 
-      const srcPage = srcDoc.getPage(idx);
-      const origBox = typeof srcPage.getCropBox === 'function'
-        ? srcPage.getCropBox()
-        : { x: 0, y: 0, width: srcPage.getWidth(), height: srcPage.getHeight() };
+      for (const variation of variations) {
+        const [pageIndexStr, isA3Str] = variation.split('_');
+        const idx = parseInt(pageIndexStr, 10);
+        const isA3Full = isA3Str === 'true';
 
-      const cols = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
-      const rows = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 2 : 1);
-      const cellW = (printableW - (cols > 1 ? gapPt : 0)) / cols;
-      const cellH = (printableH - (rows > 1 ? gapPt : 0)) / rows;
+        const srcPage = srcDoc.getPage(idx);
+        const origBox = typeof srcPage.getCropBox === 'function'
+          ? srcPage.getCropBox()
+          : { x: 0, y: 0, width: srcPage.getWidth(), height: srcPage.getHeight() };
 
-      const shouldRotate = (origBox.width > origBox.height) !== (cellW > cellH);
+        const cols = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
+        const rows = isA3Full ? 1 : (a3Orientation === 'Portrait' ? 2 : 1);
+        const cellW = (printableW - (cols > 1 ? gapPt : 0)) / cols;
+        const cellH = (printableH - (rows > 1 ? gapPt : 0)) / rows;
 
-      let cropW;
-      let cropH;
-      if (shouldRotate) {
-        const finalScale = Math.min(cellW / origBox.height, cellH / origBox.width) * globalScale;
-        cropW = cellH / finalScale;
-        cropH = cellW / finalScale;
-      } else {
-        const finalScale = Math.min(cellW / origBox.width, cellH / origBox.height) * globalScale;
-        cropW = cellW / finalScale;
-        cropH = cellH / finalScale;
+        const shouldRotate = (origBox.width > origBox.height) !== (cellW > cellH);
+
+        let cropW;
+        let cropH;
+        if (shouldRotate) {
+          const finalScale = Math.min(cellW / origBox.height, cellH / origBox.width) * globalScale;
+          cropW = cellH / finalScale;
+          cropH = cellW / finalScale;
+        } else {
+          const finalScale = Math.min(cellW / origBox.width, cellH / origBox.height) * globalScale;
+          cropW = cellW / finalScale;
+          cropH = cellH / finalScale;
+        }
+
+        const cropX = origBox.x + (origBox.width - cropW) / 2;
+        const cropY = origBox.y + (origBox.height - cropH) / 2;
+
+        srcPages.push(srcPage);
+        boundingBoxes.push({ left: cropX, bottom: cropY, right: cropX + cropW, top: cropY + cropH });
+        metaList.push({ variation, shouldRotate, cellW, cellH });
       }
 
-      const cropX = origBox.x + (origBox.width - cropW) / 2;
-      const cropY = origBox.y + (origBox.height - cropH) / 2;
-
-      srcPages.push(srcPage);
-      boundingBoxes.push({ left: cropX, bottom: cropY, right: cropX + cropW, top: cropY + cropH });
-      metaList.push({ variation, shouldRotate, cellW, cellH });
-    }
-
-    // Batch embedPages in one call so shared PDF resources are copied ONCE
-    const embeddedPages = await finalDoc.embedPages(srcPages, boundingBoxes);
-    checkExportCancelled();
-
-    const indexMap = {};
-    for (let k = 0; k < metaList.length; k++) {
-      const m = metaList[k];
-      indexMap[m.variation] = { page: embeddedPages[k], shouldRotate: m.shouldRotate, cellW: m.cellW, cellH: m.cellH };
-    }
-
-    for (let s = 0; s < sheets.length; s++) {
+      const embeddedPages = await finalDoc.embedPages(srcPages, boundingBoxes);
       checkExportCancelled();
-      const sheetItems = sheets[s];
+
+      const indexMap = {};
+      for (let k = 0; k < metaList.length; k++) {
+        const m = metaList[k];
+        indexMap[m.variation] = { page: embeddedPages[k], shouldRotate: m.shouldRotate, cellW: m.cellW, cellH: m.cellH };
+      }
+      embeddedCache.set(srcId, indexMap);
+    }
+
+    for (let s = 0; s < allSheets.length; s++) {
+      checkExportCancelled();
+      const { doc, sheet, isA3Sheet } = allSheets[s];
       const currentSheetPage = finalDoc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
-      const isA3Sheet = sheetItems.length === 1 && sheetItems[0].isA3Full;
       const cols = isA3Sheet ? 1 : (a3Orientation === 'Portrait' ? 1 : 2);
 
-      for (let i = 0; i < sheetItems.length; i++) {
-        const item = sheetItems[i];
+      for (let i = 0; i < sheet.visibleItems.length; i++) {
+        const item = sheet.visibleItems[i].item;
         if (item.type === 'page') {
+          const srcId = item.sourceDocId || doc.id;
+          const indexMap = embeddedCache.get(srcId);
           const variation = `${item.pageIndex}_${isA3Sheet}`;
-          const { page: embeddedPage, shouldRotate, cellW, cellH } = indexMap[variation];
+          const info = indexMap ? indexMap[variation] : null;
+          if (!info) continue;
 
+          const { page: embeddedPage, shouldRotate, cellW, cellH } = info;
           const col = i % cols;
           const row = Math.floor(i / cols);
           const x = padPt + col * (cellW + (cols > 1 ? gapPt : 0));
@@ -1291,8 +1440,8 @@
         }
       }
 
-      const pct = Math.round(15 + ((s + 1) / sheets.length) * 73);
-      setLoadingStage(`A3シートを構成中 (${s + 1} / ${sheets.length} シート)`, `${pct}%`, pct);
+      const pct = Math.round(15 + ((s + 1) / allSheets.length) * 73);
+      setLoadingStage(`A3シートを構成中 (${s + 1} / ${allSheets.length} シート)`, `${pct}%`, pct);
       if (s % 3 === 0) {
         await new Promise((r) => setTimeout(r, 0));
       }
@@ -1301,7 +1450,7 @@
     checkExportCancelled();
     setLoadingStage(
       'PDFファイルを書き出し中...',
-      `${sheets.length} シートを圧縮・保存しています`,
+      `${allSheets.length} シートを圧縮・保存しています`,
       92
     );
     await new Promise((r) => setTimeout(r, 0));
@@ -1311,14 +1460,14 @@
     checkExportCancelled();
     try {
       return new Blob([pdfBytes], { type: 'application/pdf' });
-    } catch (blobErr) {
+    } catch (_) {
       throw new Error('出力PDFサイズがブラウザの上限を超えました。ページ数を分けて書き出してください。');
     }
   }
 
   function setExportBusy(busy) {
     isExporting = busy;
-    updateExportButtonsDisabled();
+    updateActionButtonsState();
   }
 
   function startExportLoading(initialTitle) {
@@ -1334,7 +1483,7 @@
   }
 
   async function generateA3Pdf() {
-    if (!currentPdfBuffer || isExporting) return;
+    if (documents.length === 0 || isExporting) return;
     setExportBusy(true);
     startExportLoading('A3 PDFを書き出し中...');
 
@@ -1343,25 +1492,23 @@
       if (!blob) throw new Error('出力するページがありません。');
 
       const url = URL.createObjectURL(blob);
-      const now = new Date();
-      const yymmdd = `${String(now.getFullYear()).slice(-2)}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-      const baseName = currentFileName.replace(/\.pdf$/i, '');
-
       const a = document.createElement('a');
       a.href = url;
-      a.download = `[A3-mix]${baseName}_${yymmdd}.pdf`;
+      const baseName = documents.length === 1
+        ? documents[0].name.replace(/\.pdf$/i, '')
+        : `${documents[0].name.replace(/\.pdf$/i, '')}_ほか${documents.length - 1}件`;
+      a.download = `${baseName}_A3_${a3Orientation}.pdf`;
       document.body.appendChild(a);
       a.click();
       a.remove();
-      setTimeout(() => URL.revokeObjectURL(url), 2500);
-
+      setTimeout(() => URL.revokeObjectURL(url), 60000);
       notify('A3 PDFを書き出しました', 'success');
     } catch (err) {
       if (err && err.isCancel) {
         notify('A3 PDFの書き出しを中止しました', 'info');
       } else {
         console.error(err);
-        notify(err.message || 'PDF生成中にエラーが発生しました。', 'error');
+        notify(err.message || 'PDFの生成中にエラーが発生しました。', 'error');
       }
     } finally {
       exportCancelled = false;
@@ -1371,7 +1518,7 @@
   }
 
   async function generatePrintPdf() {
-    if (!currentPdfBuffer || isExporting) return;
+    if (documents.length === 0 || isExporting) return;
     const printWin = window.open('', '_blank');
     setExportBusy(true);
     startExportLoading('印刷用A3 PDFを生成中...');
@@ -1405,48 +1552,67 @@
     }
   }
 
-  // Auto-restore cached PDF on startup
-  async function tryRestoreCachedPdf() {
+  // Auto-restore cached PDFs on startup
+  async function tryRestoreCachedDocs() {
     const cacheApi = window.KonLabT3 && window.KonLabT3.Cache;
     if (!cacheApi || !cacheApi.isEnabled()) {
       cacheStatusText = cacheApi ? 'キャッシュ無効' : '利用不可';
-      updateSummaryUI();
+      updateSummaryUI(new Map());
       return;
     }
     try {
-      const cached = await cacheApi.get(LAST_FILE_CACHE_KEY);
-      if (cached && cached.buffer && cached.name) {
-        await loadPdfFromBuffer(cached.buffer, cached.name, { fromCache: true });
+      const cached = await cacheApi.get(LAST_DOCS_CACHE_KEY);
+      if (cached && Array.isArray(cached.entries) && cached.entries.length > 0) {
+        await loadPdfEntries(cached.entries, { fromCache: true });
+        return;
+      }
+      const legacy = await cacheApi.get(LEGACY_FILE_CACHE_KEY);
+      if (legacy && legacy.buffer && legacy.name) {
+        await loadPdfEntries([{ buffer: legacy.buffer, name: legacy.name }], { fromCache: true });
       }
     } catch (_) {
-      // ignore restore errors
+      // ignore
     }
   }
 
-  // Initialization
   function init() {
     if (typeof window.pdfjsLib !== 'undefined') {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = `${PDFJS_CDN_BASE}/pdf.worker.min.js`;
     }
     restoreSettings();
     syncAllControlsFromState();
-    updateSummaryUI();
+    updateActionButtonsState();
+    updateSummaryUI(new Map());
 
     if (window.KonLabT3 && typeof window.KonLabT3.initWindowDropOverlay === 'function') {
       window.KonLabT3.initWindowDropOverlay((files) => {
-        if (files && files.length > 0) handleFile(files[0]);
+        if (files && files.length > 0) handleFiles(files);
       });
     }
 
     if (btnOpenFile) btnOpenFile.addEventListener('click', () => fileInput.click());
+    if (btnExplorerAddPdf) btnExplorerAddPdf.addEventListener('click', () => fileInput.click());
     if (emptySelectBtn) emptySelectBtn.addEventListener('click', () => fileInput.click());
 
     fileInput.addEventListener('change', (e) => {
       if (e.target.files && e.target.files.length > 0) {
-        handleFile(e.target.files[0]);
+        handleFiles(e.target.files);
         fileInput.value = '';
       }
     });
+
+    if (previewColsSeg) {
+      previewColsSeg.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-preview-cols]');
+        if (!btn) return;
+        const nextCols = parseInt(btn.dataset.previewCols, 10) === 2 ? 2 : 1;
+        if (nextCols !== previewCols) {
+          previewCols = nextCols;
+          saveSettings();
+          syncPreviewColsUI();
+        }
+      });
+    }
 
     btnZoomIn.addEventListener('click', () => {
       uiZoom = clamp(Number((uiZoom + 0.1).toFixed(2)), 0.3, 3.0);
@@ -1525,6 +1691,50 @@
       scheduleScaleUpdate();
     });
 
+    if (explorerSearchInput) {
+      explorerSearchInput.addEventListener('input', () => {
+        explorerSearchQuery = explorerSearchInput.value;
+        if (btnExplorerSearchClear) {
+          btnExplorerSearchClear.classList.toggle('hidden', !explorerSearchQuery);
+        }
+        if (searchDebounceTimer !== null) clearTimeout(searchDebounceTimer);
+        searchDebounceTimer = setTimeout(() => {
+          searchDebounceTimer = null;
+          refreshExplorer(computeAllDocuments());
+        }, 90);
+      });
+    }
+    if (btnExplorerSearchClear) {
+      btnExplorerSearchClear.addEventListener('click', () => {
+        explorerSearchQuery = '';
+        if (explorerSearchInput) explorerSearchInput.value = '';
+        btnExplorerSearchClear.classList.add('hidden');
+        refreshExplorer(computeAllDocuments());
+      });
+    }
+    if (btnExplorerToggleAll) {
+      btnExplorerToggleAll.addEventListener('click', () => {
+        if (documents.length === 0) return;
+        const anyCollapsed = documents.some((d) => !d.expanded);
+        documents.forEach((d) => {
+          d.expanded = anyCollapsed;
+          Object.keys(d.sheetExpanded).forEach((k) => {
+            d.sheetExpanded[k] = anyCollapsed;
+          });
+        });
+        refreshExplorer(computeAllDocuments());
+      });
+    }
+    if (btnRestoreAll) {
+      btnRestoreAll.addEventListener('click', () => {
+        const restored = Model.restoreAllHidden(documents);
+        if (restored > 0) {
+          scheduleRender(0);
+          notify(`除外された ${restored} ページをすべて復元しました`, 'info');
+        }
+      });
+    }
+
     loadPresets();
     presetSelect.addEventListener('change', (e) => {
       const val = e.target.value;
@@ -1555,15 +1765,6 @@
       }
     });
 
-    btnRestoreAll.addEventListener('click', () => {
-      if (deletedPages.length === 0) return;
-      const items = deletedPages.slice();
-      items.forEach((item) => restoreDeletedItem(item));
-      updateDeletedPagesTray();
-      scheduleRender(0);
-      notify('除外されたページをすべて復元しました', 'info');
-    });
-
     [btnExportTop, btnExport, btnExportDrawer].forEach((btn) => {
       if (btn) btn.addEventListener('click', generateA3Pdf);
     });
@@ -1581,19 +1782,30 @@
     [btnPrint, btnPrintDrawer].forEach((btn) => {
       if (btn) btn.addEventListener('click', generatePrintPdf);
     });
-    [btnClearAll, btnClearDrawer].forEach((btn) => {
-      if (btn) btn.addEventListener('click', clearLoadedPdf);
+    [btnClearAll, btnClearDrawer, btnExplorerClearAll].forEach((btn) => {
+      if (btn) btn.addEventListener('click', clearLoadedPdfs);
     });
 
     document.addEventListener('konlab:cachetoggle', (e) => {
       const enabled = e && e.detail ? e.detail.enabled : true;
       cacheStatusText = enabled ? '有効' : 'キャッシュ無効';
-      updateSummaryUI();
+      updateSummaryUI(computeAllDocuments());
     });
 
     window.addEventListener('pagehide', clearPageCache);
 
-    tryRestoreCachedPdf();
+    window.__A3_DEBUG__ = {
+      getState: () => ({
+        docCount: documents.length,
+        documents,
+        a3Orientation,
+        previewCols,
+        pageRangeStr,
+        hasActiveCancel: typeof activeCancelHandler === 'function'
+      })
+    };
+
+    tryRestoreCachedDocs();
   }
 
   if (document.readyState === 'loading') {
