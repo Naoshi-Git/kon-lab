@@ -1,7 +1,7 @@
 /* App-scoped styles (isolated in @layer app above T3 base/layout/components) */
 @layer app {
 /* ==========================================================================
-   TIFF Annotator v2.7.0 — Component Styles (Built on Web Tools Unified T3 UI v2.7.0)
+   TIFF Annotator v2.8.0 — Component Styles (Built on Web Tools Unified T3 UI v2.8.0)
    ========================================================================== */
 
 :root {
@@ -235,12 +235,6 @@
 /* Keep toasts above bottom dock */
 .t3-toast-container {
   bottom: 108px;
-}
-
-/* Initial right-drawer state is decided before first paint (see <head> script):
-   no width animation while the page boots, so there is no layout shift. */
-html.ta-init-drawer-collapsed .t3-right-drawer {
-  transition: none !important;
 }
 
 /* ==========================================================================

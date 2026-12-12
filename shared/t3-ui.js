@@ -1,5 +1,6 @@
+// CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private.
 /**
- * Web Tools Unified T3 UI Runtime v2.7.0
+ * Web Tools Unified T3 UI Runtime v2.8.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -12,7 +13,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.7.0';
+  const SUITE_VERSION = '2.8.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -779,6 +780,14 @@
     } catch (_) {
       // ignore
     }
+
+    const collapseBelow = parseInt(document.documentElement.dataset.t3DrawerCollapseBelow || '', 10);
+    if (Number.isFinite(collapseBelow) && global.innerWidth <= collapseBelow) {
+      document.querySelectorAll('.t3-right-drawer').forEach((drawer) => drawer.classList.add('collapsed'));
+    }
+    global.requestAnimationFrame(() => global.requestAnimationFrame(() => {
+      document.documentElement.classList.remove('t3-init-drawer-collapsed');
+    }));
 
     // Popover toggles
     document.querySelectorAll('[data-t3-popover-toggle]').forEach((btn) => {
@@ -1620,17 +1629,17 @@
     if (!_registryPromise) {
       const url = joinBase(basePath || './', 'shared/apps.json') + '?v=' + encodeURIComponent(SUITE_VERSION);
       _registryPromise = fetch(url, { cache: 'default' })
-        .then((res) => (res.ok ? res.json() : FALLBACK_REGISTRY))
-        .catch(() => FALLBACK_REGISTRY)
+        .then((res) => (res.ok ? res.json() : (global.KONLAB_T3_FALLBACK_REGISTRY || FALLBACK_REGISTRY)))
+        .catch(() => global.KONLAB_T3_FALLBACK_REGISTRY || FALLBACK_REGISTRY)
         .then((data) => {
-          _registryCache = (data && Array.isArray(data.apps)) ? data : FALLBACK_REGISTRY;
+          _registryCache = (data && Array.isArray(data.apps)) ? data : (global.KONLAB_T3_FALLBACK_REGISTRY || FALLBACK_REGISTRY);
           return _registryCache;
         });
     }
     return _registryPromise;
   }
 
-  function renderSidebarMarkup(sidebarEl, registry) {
+  function renderSidebarMarkup(sidebarEl, registry, initial) {
     const basePath = resolveBasePath(sidebarEl);
     const activeApp = sidebarEl.getAttribute('data-active-app') || sidebarEl.getAttribute('data-t3-active') || '';
     const showSearch = sidebarEl.getAttribute('data-show-search') === 'true';
@@ -1641,7 +1650,9 @@
     const portalIcon = joinBase(basePath, suite.portalIcon || 'shared/icons/favicon-portal.svg');
     const isPortal = activeApp === 'portal';
     const effectiveActive = ACTIVE_APP_ALIASES[activeApp] || activeApp;
-    const isRelated = effectiveActive !== activeApp;
+    const guideHref = sidebarEl.getAttribute('data-t3-guide-href');
+    const guideHrefTarget = guideHref && guideHref.startsWith('./') ? guideHref : (guideHref ? joinBase(basePath, guideHref) : '');
+    const isRelated = activeApp !== 'guide' && effectiveActive !== activeApp;
 
     const searchHtml = showSearch
       ? '<div class="t3-search-wrap">' +
@@ -1664,7 +1675,7 @@
       const catApps = apps.filter((a) => a.category === cat.id);
       if (!catApps.length) return '';
       const itemsHtml = catApps.map((app) => {
-        const isActive = app.id === effectiveActive;
+        const isActive = activeApp !== 'guide' && app.id === effectiveActive;
         const href = joinBase(basePath, app.href);
         const iconSvg = NAV_ICON_SVGS[app.navIcon] || NAV_ICON_SVGS.box;
         const kbdHtml = (showSearch && app.shortcut) ? '<span class="t3-kbd">' + escapeHtml(app.shortcut) + '</span>' : '';
@@ -1696,6 +1707,7 @@
         searchHtml +
         homeGroupHtml +
         groupsHtml +
+      (activeApp === 'guide' && guideHrefTarget ? '<a class="t3-nav-item t3-guide-nav-link active" data-t3-generated-guide-nav href="' + escapeHtml(guideHrefTarget) + '" aria-current="page"><span class="t3-nav-label">PDF 使い方ガイド</span></a>' : '') +
       '</div>' +
       '<div class="t3-sidebar-icon-footer">' +
         '<div class="t3-sidebar-icon-group">' +
@@ -1710,7 +1722,7 @@
 
   const portalCtl = { applyFilter: null, shortcutMap: {}, shortcutsBound: false };
 
-  function renderPortalFromRegistry(portalEl, registry) {
+  function renderPortalFromRegistry(portalEl, registry, initial) {
     const basePath = resolveBasePath(portalEl);
     const suite = registry.suite || FALLBACK_REGISTRY.suite;
     const categories = registry.categories || [];
@@ -1911,13 +1923,13 @@
 
   let _renderedRegistryKey = null;
 
-  function renderShell(registry) {
+  function renderShell(registry, initial) {
     const sidebarEl = document.querySelector('[data-t3-sidebar]');
     const portalEl = document.querySelector('[data-t3-portal]');
     const prevInput = document.getElementById('portalSearch');
     const prevSearch = prevInput ? prevInput.value : '';
-    if (sidebarEl) renderSidebarMarkup(sidebarEl, registry);
-    if (portalEl) renderPortalFromRegistry(portalEl, registry);
+    if (sidebarEl) renderSidebarMarkup(sidebarEl, registry, initial);
+    if (portalEl) renderPortalFromRegistry(portalEl, registry, initial);
     _renderedRegistryKey = stableStringify(registry);
     const input = document.getElementById('portalSearch');
     if (input && prevSearch) {
@@ -1927,18 +1939,27 @@
     initSidebarToggleAndResize();
     const mode = getSavedThemeMode();
     updateThemeButtons(resolveTheme(mode), mode);
+    if (sidebarEl || portalEl) {
+      document.dispatchEvent(new CustomEvent('konlab:shellrendered', { detail: { registry, initial: !!initial } }));
+    }
   }
 
-  // Paint the shell immediately from the built-in registry (identical to shared/apps.json
-  // for the shipped suite), then fetch the authoritative registry and re-render only on a diff.
+  // Synchronous fallback rendering is opt-in; other suites may wait for their own registry.
   function initRegistryShell() {
     const sidebarEl = document.querySelector('[data-t3-sidebar]');
     const portalEl = document.querySelector('[data-t3-portal]');
     if (!sidebarEl && !portalEl) return Promise.resolve();
-    const basePath = resolveBasePath(sidebarEl || portalEl);
-    renderShell(_registryCache || FALLBACK_REGISTRY);
+    const host = sidebarEl || portalEl;
+    const basePath = resolveBasePath(host);
+    const initial = global.KONLAB_T3_INITIAL_REGISTRY;
+    const fallbackOptIn = [sidebarEl, portalEl].filter(Boolean).some((el) => el.getAttribute('data-t3-preload-fallback') === 'true');
+    if (initial) renderShell(initial, true);
+    else if (fallbackOptIn) renderShell(global.KONLAB_T3_FALLBACK_REGISTRY || FALLBACK_REGISTRY, true);
     return loadAppsRegistry(basePath).then((registry) => {
-      if (stableStringify(registry) !== _renderedRegistryKey) renderShell(registry);
+      if (stableStringify(registry) !== _renderedRegistryKey) renderShell(registry, false);
+    }).catch(() => {
+      const fallback = global.KONLAB_T3_FALLBACK_REGISTRY || FALLBACK_REGISTRY;
+      if (stableStringify(fallback) !== _renderedRegistryKey) renderShell(fallback, false);
     });
   }
 
