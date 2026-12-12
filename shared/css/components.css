@@ -1,3 +1,4 @@
+/* CANONICAL T3 DESIGN SYSTEM (SSOT: Naoshi-Git/web-tools) — one-way sync source for web-tools-private. */
 /* ==========================================================================
    T3 Design System — Components (Nav, Cards, Controls, Popover, Modal, Tooltips, Portal)
    ========================================================================== */
@@ -998,7 +999,7 @@
 }
 
 /* ==========================================================================
-   v2.7.0 Unified Design System:
+   v2.8.0 Unified Design System:
    - Monochrome Solid Brand/App Icons
    - Pixel-Aligned Steppers & Units across all apps
    - Settings Modal canonical row layout
@@ -1706,7 +1707,7 @@
 }
 
 /* ==========================================================================
-   v2.7.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
+   v2.8.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
    ========================================================================== */
 .t3-skip-link {
   position: fixed;
@@ -1778,4 +1779,11 @@
   font-size: 11.5px;
   line-height: 1.5;
   color: var(--t3-text-muted);
+}
+
+
+/* Component-layer visibility overrides container-query layout rules. */
+@container t3-topbar (max-width: 640px) {
+  .t3-topbar-left .t3-badge,
+  .t3-topbar-hide-md { display: none !important; }
 }

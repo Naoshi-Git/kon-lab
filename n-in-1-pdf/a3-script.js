@@ -1,5 +1,5 @@
 /**
- * A3 Mix & Auto-Rotate Layout Generator v2.7.0
+ * A3 Mix & Auto-Rotate Layout Generator v2.8.0
  * - Obsidian-inspired 3-level Explorer Tree (PDF > Sheet > Page) via N1ExplorerModel & N1ExplorerUI (a3Mode: true)
  * - Per-page A3 full-sheet toggle (`isA3Full`) with automatic ghost-blank padding & auto-90° rotation
  * - Fixed originalSheetNo tracking, drag auto-collapse, cross-PDF page movement, and 1-col / 2-col preview
@@ -47,23 +47,15 @@
   let selectedKey = '';
 
   // LRU Bitmap Cache & Render Lifecycle
-  const activeBlobUrls = new Set();
+  const pageRenderer = window.N1PdfShared.createPageRenderer({ resolveSource: (id) => sourceDocsById.has(id), maxWidth: PREVIEW_MAX_WIDTH, maxScale: PREVIEW_MAX_SCALE });
+  const activeBlobUrls = pageRenderer.activeBlobUrls;
+  const pageBitmapCache = pageRenderer.cache;
+  const inFlightRenders = pageRenderer.inFlightRenders;
   const downloadUrls = ExplorerUI.createDownloadUrls();
   const workspaceJournal = ExplorerUI.createWorkspaceJournal(LAST_DOCS_CACHE_KEY);
   let cacheSaveTimer = null;
   let cacheRevision = 0;
-  const pageBitmapCache = (window.KonLabT3 && typeof window.KonLabT3.createLRUMap === 'function')
-    ? window.KonLabT3.createLRUMap(256, (_, entry) => {
-        if (entry && entry.url) {
-          URL.revokeObjectURL(entry.url);
-          activeBlobUrls.delete(entry.url);
-        }
-      })
-    : new Map();
-  const inFlightRenders = new Map();
   let pageLazyObserver = null;
-  let lazyQueue = [];
-  let activeLazyWorkers = 0;
   let loadToken = 0;
   let renderToken = 0;
   let renderDebounceTimer = null;
@@ -71,7 +63,6 @@
   let searchDebounceTimer = null;
   let isExporting = false;
   let exportCancelled = false;
-  let activeCancelHandler = null;
 
   // DOM Elements
   const fileInput = document.getElementById('file-upload');
@@ -134,23 +125,17 @@
   const loadingSubtextEl = document.getElementById('loading-subtext');
   const loadingBarEl = document.getElementById('loading-progress-bar');
   const btnCancelLoading = document.getElementById('btn-cancel-loading');
+  const loadingController = window.N1PdfShared.createLoadingController({
+    overlay: loadingOverlay, text: loadingTextEl, subtext: loadingSubtextEl,
+    bar: loadingBarEl, cancelButton: btnCancelLoading
+  });
+  const showLoading = (...args) => loadingController.show(...args);
+  const setLoadingStage = (...args) => loadingController.setStage(...args);
+  const updateLoadingProgress = (...args) => loadingController.update(...args);
+  const hideLoading = () => loadingController.hide();
 
-  function notify(message, type = 'info') {
-    if (window.KonLabT3 && typeof window.KonLabT3.showToast === 'function') {
-      window.KonLabT3.showToast(message, type);
-    }
-  }
+  const { notify, formatBytes, clamp } = window.N1PdfShared;
 
-  function formatBytes(bytes) {
-    if (window.KonLabT3 && typeof window.KonLabT3.formatBytes === 'function') {
-      return window.KonLabT3.formatBytes(bytes);
-    }
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-  }
-
-  function clamp(val, min, max) {
-    return Math.min(max, Math.max(min, val));
-  }
 
   function getSourceDoc(docId) {
     return sourceDocsById.get(docId) || documents.find((d) => d.id === docId) || null;
@@ -240,44 +225,6 @@
     syncPreviewColsUI();
   }
 
-  // Loading Overlay helpers
-  function showLoading(maxProgress = 0, initialMessage = '処理中...', opts = {}) {
-    loadingOverlay.classList.remove('hidden');
-    loadingBarEl.style.width = '0%';
-    const unit = opts.unit ? ` ${opts.unit}` : '';
-    loadingTextEl.textContent = initialMessage;
-    loadingSubtextEl.textContent = opts.subtext || (maxProgress > 0 ? `0 / ${maxProgress}${unit}` : '処理を開始しています...');
-    activeCancelHandler = typeof opts.onCancel === 'function' ? opts.onCancel : null;
-    if (btnCancelLoading) {
-      btnCancelLoading.classList.toggle('hidden', !activeCancelHandler);
-      btnCancelLoading.disabled = false;
-    }
-  }
-
-  function setLoadingStage(title, subtext, percent) {
-    if (title != null) loadingTextEl.textContent = title;
-    if (subtext != null) loadingSubtextEl.textContent = subtext;
-    if (typeof percent === 'number' && Number.isFinite(percent)) {
-      loadingBarEl.style.width = `${Math.max(0, Math.min(100, Math.round(percent)))}%`;
-    }
-  }
-
-  function updateLoadingProgress(current, max, unit = '') {
-    if (max <= 0) return;
-    const percent = Math.min(100, Math.round((current / max) * 100));
-    const unitSuffix = unit ? ` ${unit}` : '';
-    loadingBarEl.style.width = `${percent}%`;
-    loadingSubtextEl.textContent = `${current} / ${max}${unitSuffix} (${percent}%)`;
-  }
-
-  function hideLoading() {
-    loadingOverlay.classList.add('hidden');
-    activeCancelHandler = null;
-    if (btnCancelLoading) {
-      btnCancelLoading.classList.add('hidden');
-      btnCancelLoading.disabled = false;
-    }
-  }
 
   // Cache Management
   function disconnectLazyObserver() {
@@ -285,96 +232,21 @@
       pageLazyObserver.disconnect();
       pageLazyObserver = null;
     }
-    lazyQueue = [];
+    lazyRendererQueue.clear();
   }
 
   function clearPageCache() {
     disconnectLazyObserver();
-    activeBlobUrls.forEach((url) => URL.revokeObjectURL(url));
-    activeBlobUrls.clear();
-    pageBitmapCache.clear();
-    inFlightRenders.clear();
+    pageRenderer.clear();
   }
 
-  function getCacheKey(docId, pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
-    return `${docId}:${pageIndex}@${scaleKey}`;
-  }
-
-  function getCachedPageBitmap(doc, pageIndex, scaleKey = PREVIEW_CACHE_TAG) {
-    const key = getCacheKey(doc.id, pageIndex, scaleKey);
-    if (pageBitmapCache.has(key)) {
-      return Promise.resolve(pageBitmapCache.get(key));
-    }
-    if (inFlightRenders.has(key)) {
-      return inFlightRenders.get(key);
-    }
-
-    const docSnapshot = doc;
-    const pdfSnapshot = doc.pdfDoc;
-    const promise = (async () => {
-      const page = await pdfSnapshot.getPage(pageIndex + 1);
-      const baseViewport = page.getViewport({ scale: 1.0 });
-      const renderScale = Math.min(PREVIEW_MAX_WIDTH / Math.max(1, baseViewport.width), PREVIEW_MAX_SCALE);
-      const viewport = page.getViewport({ scale: renderScale });
-
-      const offCanvas = document.createElement('canvas');
-      offCanvas.width = Math.max(1, Math.round(viewport.width));
-      offCanvas.height = Math.max(1, Math.round(viewport.height));
-      const ctx = offCanvas.getContext('2d', { alpha: false });
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(0, 0, offCanvas.width, offCanvas.height);
-
-      await page.render({ canvasContext: ctx, viewport }).promise;
-
-      const blob = await new Promise((resolve, reject) => {
-        offCanvas.toBlob(
-          (result) => (result ? resolve(result) : reject(new Error('Canvas encoding failed'))),
-          'image/jpeg',
-          0.86
-        );
-      });
-
-      offCanvas.width = 0;
-      offCanvas.height = 0;
-      if (typeof page.cleanup === 'function') page.cleanup();
-
-      if (!sourceDocsById.has(docSnapshot.id)) {
-        return null;
-      }
-
-      const url = URL.createObjectURL(blob);
-      activeBlobUrls.add(url);
-      const entry = {
-        url,
-        width: baseViewport.width,
-        height: baseViewport.height
-      };
-      pageBitmapCache.set(key, entry);
-      return entry;
-    })().finally(() => {
-      inFlightRenders.delete(key);
-    });
-
-    inFlightRenders.set(key, promise);
-    return promise;
-  }
+  const getCacheKey = (docId, pageIndex, scaleKey = PREVIEW_CACHE_TAG) => pageRenderer.key(docId, pageIndex, scaleKey);
+  const getCachedPageBitmap = (doc, pageIndex, scaleKey = PREVIEW_CACHE_TAG) => pageRenderer.get(doc, pageIndex, scaleKey);
 
   // Presets
-  function readPresets() {
-    try {
-      return JSON.parse(localStorage.getItem(PRESET_STORAGE_KEY)) || {};
-    } catch (_) {
-      return {};
-    }
-  }
-
-  function writePresets(presets) {
-    try {
-      localStorage.setItem(PRESET_STORAGE_KEY, JSON.stringify(presets));
-    } catch (_) {
-      notify('プリセットの保存に失敗しました。', 'error');
-    }
-  }
+  const presetStore = window.N1PdfShared.createPresetStore(PRESET_STORAGE_KEY, () => notify('プリセットの保存に失敗しました。', 'error'));
+  const readPresets = () => presetStore.read();
+  const writePresets = (presets) => presetStore.write(presets);
 
   function loadPresets() {
     const presets = readPresets();
@@ -572,9 +444,9 @@
     }
     const myLoadToken = ++loadToken;
     const title = fromCache ? 'キャッシュからPDFを復元中...' : 'PDFを読み込み中...';
-    const loaded = new Map();
-    const failed = [];
     let activeTask = null;
+    let loaded = new Map();
+    let failed = [];
     let committed = false;
     showLoading(entries.length, title, {
       unit: 'ファイル',
@@ -587,43 +459,21 @@
     });
 
     try {
-      for (let i = 0; i < entries.length; i++) {
-        if (myLoadToken !== loadToken) return;
-        const entry = entries[i];
-        setLoadingStage(title, `${entry.name} (${i + 1} / ${entries.length} ファイル)`);
-        try {
-          const buffer = entry.file ? await entry.file.arrayBuffer() : entry.buffer;
-          if (myLoadToken !== loadToken) return;
-          activeTask = pdfjsLib.getDocument({
-            data: new Uint8Array(buffer.slice(0)),
-            cMapUrl: `${PDFJS_CDN_BASE}/cmaps/`,
-            cMapPacked: true,
-            standardFontDataUrl: `${PDFJS_CDN_BASE}/standard_fonts/`
-          });
-          const pdfDoc = await activeTask.promise;
-          if (myLoadToken !== loadToken) {
-            await pdfDoc.destroy().catch(() => {});
-            return;
-          }
-          const doc = Model.createDocument({
-            id: entry.id,
-            name: entry.name,
-            size: buffer.byteLength,
-            numPages: pdfDoc.numPages,
-            pdfDoc,
-            buffer
-          });
-          loaded.set(doc.id, doc);
-        } catch (err) {
-          if (myLoadToken !== loadToken) return;
-          failed.push(entry.name);
-          console.warn('PDFの読み込みに失敗しました', err);
-          await activeTask?.destroy().catch(() => {});
-        } finally {
-          activeTask = null;
-        }
-        updateLoadingProgress(i + 1, entries.length, 'ファイル');
-      }
+      const result = await window.N1PdfShared.readPdfEntries(entries, {
+        pdfjsLib: window.pdfjsLib,
+        cdnBase: PDFJS_CDN_BASE,
+        isCurrent: () => myLoadToken === loadToken,
+        onTask: (task) => { activeTask = task; },
+        onStage: (entry, index, total) => setLoadingStage(title, `${entry.name} (${index + 1} / ${total} ファイル)`),
+        onProgress: (current, total) => updateLoadingProgress(current, total, 'ファイル'),
+        createDocument: (entry, buffer, pdfDoc) => Model.createDocument({
+          id: entry.id, name: entry.name, size: buffer.byteLength,
+          numPages: pdfDoc.numPages, pdfDoc, buffer
+        })
+      });
+      loaded = result.loaded;
+      failed = result.failed;
+      if (result.cancelled) return;
 
       if (!loaded.size) return;
       const restoredDocs = Model.restoreWorkspace(workspaceState, loaded);
@@ -971,18 +821,10 @@
     return false;
   }
 
-  function pumpLazyQueue() {
-    while (activeLazyWorkers < MAX_LAZY_CONCURRENCY && lazyQueue.length > 0) {
-      const job = lazyQueue.shift();
-      activeLazyWorkers++;
-      runLazyJob(job).finally(() => {
-        activeLazyWorkers--;
-        pumpLazyQueue();
-      });
-    }
-  }
+  let runLazyJob;
+  const lazyRendererQueue = window.N1PdfShared.createLazyQueue(MAX_LAZY_CONCURRENCY, (job) => runLazyJob(job));
 
-  async function runLazyJob({ img, myToken }) {
+  runLazyJob = async function ({ img, myToken }) {
     if (myToken !== renderToken || img.dataset.loaded === '1') return;
     const docId = img.dataset.docId || '';
     const pageIndex = parseInt(img.dataset.pageIndex || '', 10);
@@ -998,12 +840,11 @@
       img.dataset.loaded = '0';
       console.error(`Lazy A3 doc ${doc.name} page ${pageIndex + 1} render error:`, err);
     }
-  }
+  };
 
   function hydrateLazyImage(img, myToken) {
     if (myToken !== renderToken || img.dataset.loaded === '1') return;
-    lazyQueue.push({ img, myToken });
-    pumpLazyQueue();
+    lazyRendererQueue.enqueue({ img, myToken });
   }
 
   // Render Layout + Explorer
@@ -1765,12 +1606,12 @@
 
     if (btnCancelLoading) {
       btnCancelLoading.addEventListener('click', () => {
-        if (typeof activeCancelHandler === 'function') activeCancelHandler();
+        if (typeof loadingController.getCancelHandler() === 'function') loadingController.getCancelHandler()();
       });
     }
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !loadingOverlay.classList.contains('hidden') && typeof activeCancelHandler === 'function') {
-        activeCancelHandler();
+      if (e.key === 'Escape' && !loadingOverlay.classList.contains('hidden') && typeof loadingController.getCancelHandler() === 'function') {
+        loadingController.getCancelHandler()();
       }
     });
     [btnPrint, btnPrintDrawer].forEach((btn) => {
@@ -1814,7 +1655,7 @@
         a3Orientation,
         previewCols,
         pageRangeStr,
-        hasActiveCancel: typeof activeCancelHandler === 'function'
+        hasActiveCancel: typeof loadingController.getCancelHandler() === 'function'
       })
     };
 
