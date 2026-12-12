@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Explorer & Sheet Grouping Data Model (v2.4.0)
+ * N-in-1 PDF Explorer & Sheet Grouping Data Model (v2.7.0)
  * Pure, framework-free state helpers shared by the browser UI and Node unit tests.
  *
  * Design invariant:
@@ -44,7 +44,8 @@
         sourceDocName: docName,
         isHidden: false,
         isDuplicate: false,
-        isA3Full: false
+        isA3Full: false,
+        rotation: 0
       });
     }
     return {
@@ -62,33 +63,151 @@
     };
   }
 
-  // Parse page range expression (e.g., "1-5, 8, 10-12") into a Set of 0-based page indices (or null for all)
-  function parsePageRange(str, totalPages) {
+  // Validate against the largest loaded PDF, then clip the accepted range per document.
+  function parsePageRange(str, totalPages, { clip = false, collect = true } = {}) {
     const normalized = String(str || '')
       .replace(/[０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xFEE0))
       .replace(/[－ー―–—]/g, '-')
       .replace(/[、，]/g, ',')
       .trim();
-    if (!normalized) return null;
+    if (!normalized) return { allowed: null, error: '' };
 
     const allowed = new Set();
-    const parts = normalized.split(',');
-    for (const raw of parts) {
+    let tokenCount = 0;
+    for (const raw of normalized.split(',')) {
       const part = raw.trim();
       if (!part) continue;
-      const rangeMatch = part.match(/^(\d+)\s*-\s*(\d*)$/);
-      if (rangeMatch) {
-        const start = Math.max(1, parseInt(rangeMatch[1], 10));
-        const end = rangeMatch[2] ? Math.min(totalPages, parseInt(rangeMatch[2], 10)) : totalPages;
-        if (start <= end) {
-          for (let p = start; p <= end; p++) allowed.add(p - 1);
-        }
-      } else if (/^\d+$/.test(part)) {
-        const p = parseInt(part, 10);
-        if (p >= 1 && p <= totalPages) allowed.add(p - 1);
+      tokenCount++;
+      const match = /^(\d+)(?:\s*-\s*(\d*))?$/.exec(part);
+      if (!match) {
+        return { allowed: null, error: /(?:^|-\s*)-\d/.test(part)
+          ? 'ページ番号は1以上で指定してください。'
+          : 'ページ範囲は半角または全角の数字、ハイフン、カンマで指定してください。' };
+      }
+      const start = Number(match[1]);
+      const end = match[2] === undefined ? start : match[2] ? Number(match[2]) : null;
+      if (start < 1 || end === 0) {
+        return { allowed: null, error: 'ページ番号は1以上で指定してください。' };
+      }
+      if (end !== null && start > end) {
+        return { allowed: null, error: '範囲の終了ページは開始ページ以上にしてください。' };
+      }
+      if (!Number.isSafeInteger(start) || (end !== null && !Number.isSafeInteger(end))) {
+        return { allowed: null, error: 'ページ番号が大きすぎます。' };
+      }
+      if (!clip && totalPages > 0 && Math.max(start, end || start) > totalPages) {
+        return { allowed: null, error: `ページ番号は読み込んだPDFの最大ページ数（${totalPages}）以内で指定してください。` };
+      }
+      if (collect) {
+        const last = Math.min(end ?? totalPages, totalPages);
+        for (let p = start; p <= last; p++) allowed.add(p - 1);
       }
     }
-    return allowed;
+    if (tokenCount === 0) {
+      return { allowed: null, error: 'ページ範囲は半角または全角の数字、ハイフン、カンマで指定してください。' };
+    }
+    return { allowed, error: '' };
+  }
+
+  function normalizeRotation(angle) {
+    return ((angle % 360) + 360) % 360;
+  }
+
+  function rotateItem(doc, uid, delta) {
+    if (!Array.isArray(doc?.items) || delta % 90 !== 0) return null;
+    const item = doc.items.find((it) => it.uid === uid);
+    if (!item || item.type !== 'page') return null;
+    item.rotation = normalizeRotation((item.rotation || 0) + delta);
+    return item;
+  }
+
+  function getPageFit(width, height, cellW, cellH, scale, rotation) {
+    const quarterTurn = rotation % 180 !== 0;
+    const fit = Math.min(cellW / (quarterTurn ? height : width), cellH / (quarterTurn ? width : height));
+    return fit * scale;
+  }
+
+  function getA3AutoRotation(width, height, cellW, cellH) {
+    if (width === height || cellW === cellH) return 0;
+    return (width > height) !== (cellW > cellH) ? 90 : 0;
+  }
+
+  function getPdfPagePlacement(view, sourceRotation, manualRotation, cellW, cellH, scale, autoRotate) {
+    const [left, bottom, right, top] = view;
+    const width = right - left;
+    const height = top - bottom;
+    const sourceQuarterTurn = sourceRotation % 180 !== 0;
+    // Use the source orientation to keep subsequent manual turns independent of the automatic turn.
+    const auto = autoRotate
+      ? getA3AutoRotation(sourceQuarterTurn ? height : width, sourceQuarterTurn ? width : height, cellW, cellH)
+      : 0;
+    const rotation = normalizeRotation(sourceRotation + manualRotation + auto);
+    const fit = getPageFit(width, height, cellW, cellH, scale, rotation);
+    const quarterTurn = rotation % 180 !== 0;
+    // Crop the already fitted page at the cell edges, keeping both centers aligned.
+    const cropW = Math.min(width, (quarterTurn ? cellH : cellW) / fit);
+    const cropH = Math.min(height, (quarterTurn ? cellW : cellH) / fit);
+    const cropX = left + (width - cropW) / 2;
+    const cropY = bottom + (height - cropH) / 2;
+    const drawW = cropW * fit;
+    const drawH = cropH * fit;
+    const x = (cellW - (quarterTurn ? drawH : drawW)) / 2;
+    const y = (cellH - (quarterTurn ? drawW : drawH)) / 2;
+    return {
+      bounds: { left: cropX, bottom: cropY, right: cropX + cropW, top: cropY + cropH },
+      width: drawW,
+      height: drawH,
+      x: x + (rotation >= 180 ? (quarterTurn ? drawH : drawW) : 0),
+      y: y + (rotation === 90 || rotation === 180 ? (quarterTurn ? drawW : drawH) : 0),
+      angle: -rotation
+    };
+  }
+
+  function snapshotWorkspace(documents, pageRange) {
+    return {
+      pageRange,
+      documents: documents.map((doc) => ({
+        sourceId: doc.id,
+        name: doc.name,
+        pageRange,
+        items: doc.items.map((item) => ({
+          uid: item.uid,
+          sourceId: item.sourceDocId || doc.id,
+          pageNum: item.type === 'page' ? item.pageIndex + 1 : null,
+          blank: item.type === 'blank',
+          hidden: item.isHidden,
+          a3Full: Boolean(item.isA3Full),
+          rotation: item.rotation || 0,
+          duplicate: item.isDuplicate
+        }))
+      }))
+    };
+  }
+
+  function restoreWorkspace(workspace, sources) {
+    if (!Array.isArray(workspace?.documents)) return Array.from(sources.values());
+    return workspace.documents.flatMap((saved) => {
+      const original = sources.get(saved.sourceId);
+      if (!original || !Array.isArray(saved.items)) return [];
+      const items = saved.items.flatMap((item) => {
+        const source = sources.get(item.sourceId);
+        if (!item.blank && (!source || !Number.isInteger(item.pageNum) || item.pageNum < 1 || item.pageNum > source.numPages)) return [];
+        const rotation = [0, 90, 180, 270].includes(item.rotation) ? item.rotation : 0;
+        return [{
+          uid: item.uid || nextUid(item.blank ? 'blk' : 'pg'),
+          type: item.blank ? 'blank' : 'page',
+          pageIndex: item.blank ? undefined : item.pageNum - 1,
+          originalOrder: item.blank ? undefined : item.pageNum - 1,
+          sourceDocId: item.blank ? undefined : source.id,
+          sourceDocName: item.blank ? undefined : source.name,
+          isHidden: Boolean(item.hidden),
+          isDuplicate: Boolean(item.duplicate),
+          isA3Full: Boolean(item.a3Full),
+          rotation
+        }];
+      });
+      return [{ ...original, name: saved.name || original.name, items }];
+    });
   }
 
   function formatPageRangeBadge(pageNums) {
@@ -125,7 +244,7 @@
     const a3Mode = Boolean(opts && opts.a3Mode);
     const slots = a3Mode ? 2 : Math.max(1, parseInt(slotsPerSheet, 10) || 1);
     const originModeKey = a3Mode ? 'a3' : String(slots);
-    const allowedSet = parsePageRange(pageRangeStr, doc.numPages);
+    const { allowed: allowedSet } = parsePageRange(pageRangeStr, doc.numPages, { clip: true });
 
     // Pre-compute visible occurrence counts per (sourceDocId, pageIndex) for duplicate numbering
     const visibleSeenCounts = new Map();
@@ -442,7 +561,8 @@
       uid: nextUid('blk'),
       type: 'blank',
       isHidden: false,
-      isDuplicate: false
+      isDuplicate: false,
+      rotation: 0
     };
     doc.items.splice(idx, 0, blank);
     return blank;
@@ -463,7 +583,8 @@
       sourceDocName: src.sourceDocName || doc.name,
       isHidden: false,
       isDuplicate: true,
-      isA3Full: Boolean(src.isA3Full)
+      isA3Full: Boolean(src.isA3Full),
+      rotation: src.rotation || 0
     };
     doc.items.splice(idx + 1, 0, copy);
     return copy;
@@ -487,6 +608,12 @@
     nextUid,
     createDocument,
     parsePageRange,
+    rotateItem,
+    getPageFit,
+    getA3AutoRotation,
+    getPdfPagePlacement,
+    snapshotWorkspace,
+    restoreWorkspace,
     formatPageRangeBadge,
     computeDocSheets,
     reorderDocuments,

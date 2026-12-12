@@ -1,5 +1,5 @@
 /**
- * Web Tools Unified T3 UI Runtime v2.2.0
+ * Web Tools Unified T3 UI Runtime v2.7.0
  * - Theme management (Light / Dark / System) persisted under `konlab-theme`
  * - Resizable left sidebar (`t3-sidebar-width`) & docked right drawer (`t3-right-drawer-width`)
  * - Compact floating tool settings popover (`data-t3-popover-toggle`) with dynamic right-drawer inset
@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.6.0';
+  const SUITE_VERSION = '2.7.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -91,7 +91,14 @@
     });
     document.querySelectorAll('[data-t3-theme-seg]').forEach((seg) => {
       seg.querySelectorAll('[data-theme-val]').forEach((el) => {
-        el.classList.toggle('active', el.getAttribute('data-theme-val') === mode);
+        const isOn = el.getAttribute('data-theme-val') === mode;
+        el.classList.toggle('active', isOn);
+        if (el.getAttribute('role') === 'radio') {
+          el.setAttribute('aria-checked', String(isOn));
+          el.setAttribute('tabindex', isOn ? '0' : '-1');
+        } else {
+          el.setAttribute('aria-pressed', String(isOn));
+        }
       });
     });
   }
@@ -239,17 +246,32 @@
 
     async clear() {
       const db = await openDB();
-      if (!db) return false;
-      return new Promise((resolve) => {
-        try {
-          const tx = db.transaction(IDB_STORE, 'readwrite');
-          tx.objectStore(IDB_STORE).clear();
-          tx.oncomplete = () => resolve(true);
-          tx.onerror = () => resolve(false);
-        } catch (_) {
-          resolve(false);
+      let ok = false;
+      if (db) {
+        ok = await new Promise((resolve) => {
+          try {
+            const tx = db.transaction(IDB_STORE, 'readwrite');
+            tx.objectStore(IDB_STORE).clear();
+            tx.oncomplete = () => resolve(true);
+            tx.onerror = () => resolve(false);
+          } catch (_) {
+            resolve(false);
+          }
+        });
+      }
+      try {
+        localStorage.removeItem('tiff-annotator-quick-state-v1');
+      } catch (_) {}
+      try {
+        for (let i = sessionStorage.length - 1; i >= 0; i--) {
+          const k = sessionStorage.key(i);
+          if (k && k.endsWith(':pending-workspace')) sessionStorage.removeItem(k);
         }
-      });
+      } catch (_) {}
+      try {
+        document.dispatchEvent(new CustomEvent('konlab:cacheclear'));
+      } catch (_) {}
+      return ok;
     },
 
     async getStats() {
@@ -389,6 +411,9 @@
     if (!container) {
       container = document.createElement('div');
       container.className = 't3-toast-container';
+      container.setAttribute('role', 'status');
+      container.setAttribute('aria-live', 'polite');
+      container.setAttribute('aria-relevant', 'additions');
       document.body.appendChild(container);
     }
     const toast = document.createElement('div');
@@ -441,6 +466,22 @@
   /* ========================================================================
      Sidebar Toggle + Drag Resize
      ======================================================================== */
+  const MOBILE_SIDEBAR_MAX = 860;
+  const MOBILE_DRAWER_MAX = 960;
+
+  // Restore the persisted sidebar width as early as possible (before the registry
+  // render) so the layout does not jump. The inline <head> script does the same.
+  function restoreSavedSidebarWidth() {
+    try {
+      const saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10);
+      if (Number.isFinite(saved) && saved >= 192 && saved <= 400) {
+        document.documentElement.style.setProperty('--t3-sidebar-w', `${saved}px`);
+      }
+    } catch (_) {
+      // ignore
+    }
+  }
+
   function setSidebarWidth(px) {
     const clamped = Math.min(400, Math.max(192, Math.round(px)));
     document.documentElement.style.setProperty('--t3-sidebar-w', `${clamped}px`);
@@ -452,8 +493,10 @@
     global.dispatchEvent(new Event('resize'));
   }
 
+  // The default width (272px) lives only in tokens.css (--t3-sidebar-w);
+  // resetting simply drops the inline override.
   function resetSidebarWidth() {
-    document.documentElement.style.setProperty('--t3-sidebar-w', '248px');
+    document.documentElement.style.removeProperty('--t3-sidebar-w');
     try {
       localStorage.removeItem(SIDEBAR_W_KEY);
     } catch (_) {
@@ -464,35 +507,94 @@
     global.dispatchEvent(new Event('resize'));
   }
 
-  function initSidebarToggleAndResize() {
+  function setInert(el, on) {
+    if (!el) return;
+    if (on) {
+      el.setAttribute('inert', '');
+      el.inert = true;
+    } else {
+      el.removeAttribute('inert');
+      el.inert = false;
+    }
+  }
+
+  const sidebarCtl = { bound: false, sidebar: null, backdrop: null };
+
+  function isMobileSidebar() {
+    return global.innerWidth <= MOBILE_SIDEBAR_MAX;
+  }
+
+  function isSidebarOpen(sidebar) {
+    return isMobileSidebar()
+      ? sidebar.classList.contains('mobile-open')
+      : !sidebar.classList.contains('collapsed');
+  }
+
+  // Keep inert / aria-expanded / backdrop consistent with the current state & breakpoint.
+  function syncSidebarState() {
     const sidebar = document.querySelector('.t3-sidebar');
     if (!sidebar) return;
-
-    try {
-      const saved = parseInt(localStorage.getItem(SIDEBAR_W_KEY) || '', 10);
-      if (Number.isFinite(saved) && saved >= 192 && saved <= 400) {
-        document.documentElement.style.setProperty('--t3-sidebar-w', `${saved}px`);
-      }
-    } catch (_) {
-      // ignore
+    if (!sidebar.id) sidebar.id = 't3-sidebar';
+    if (!isMobileSidebar() && sidebar.classList.contains('mobile-open')) {
+      sidebar.classList.remove('mobile-open');
     }
+    const open = isSidebarOpen(sidebar);
+    const isResizing = sidebar.classList.contains('resizing');
+    if (!open && !isResizing && sidebar.contains(document.activeElement)) {
+      const outsideToggle =
+        document.querySelector('.t3-topbar [data-t3-sidebar-toggle]') ||
+        Array.from(document.querySelectorAll('[data-t3-sidebar-toggle]')).find((b) => !sidebar.contains(b));
+      if (outsideToggle) outsideToggle.focus({ preventScroll: true });
+    }
+    if (!isResizing) {
+      setInert(sidebar, !open);
+    }
+    if (sidebarCtl.backdrop) {
+      sidebarCtl.backdrop.classList.toggle('visible', isMobileSidebar() && sidebar.classList.contains('mobile-open'));
+    }
+    document.querySelectorAll('[data-t3-sidebar-toggle]').forEach((btn) => {
+      btn.setAttribute('aria-expanded', String(open));
+      btn.setAttribute('aria-controls', sidebar.id);
+    });
+  }
 
+  function closeMobileSidebar() {
+    const sidebar = document.querySelector('.t3-sidebar');
+    if (!sidebar) return false;
+    const wasOpen = sidebar.classList.contains('mobile-open');
+    sidebar.classList.remove('mobile-open');
+    syncSidebarState();
+    return wasOpen;
+  }
+
+  function toggleSidebar() {
+    const sidebar = document.querySelector('.t3-sidebar');
+    if (!sidebar) return;
+    if (isMobileSidebar()) {
+      sidebar.classList.toggle('mobile-open');
+    } else {
+      sidebar.classList.toggle('collapsed');
+    }
+    syncSidebarState();
+    global.dispatchEvent(new Event('resize'));
+  }
+
+  function ensureSidebarResizer(sidebar) {
     let resizer = sidebar.querySelector('.t3-sidebar-resizer');
-    if (!resizer) {
-      resizer = document.createElement('div');
-      resizer.className = 't3-sidebar-resizer';
-      resizer.setAttribute('role', 'separator');
-      resizer.setAttribute('aria-orientation', 'vertical');
-      resizer.setAttribute('title', 'ドラッグで幅を変更（ダブルクリックでリセット）');
-      sidebar.appendChild(resizer);
-    }
+    if (resizer) return resizer;
+    resizer = document.createElement('div');
+    resizer.className = 't3-sidebar-resizer';
+    resizer.setAttribute('role', 'separator');
+    resizer.setAttribute('aria-orientation', 'vertical');
+    resizer.setAttribute('title', 'ドラッグで幅を変更（ダブルクリックでリセット）');
+    sidebar.appendChild(resizer);
 
     let dragging = false;
     let startX = 0;
-    let startW = 248;
+    let startW = 272;
 
     resizer.addEventListener('pointerdown', (e) => {
-      if (global.innerWidth <= 860) return;
+      if (isMobileSidebar()) return;
       dragging = true;
       startX = e.clientX;
       startW = sidebar.getBoundingClientRect().width;
@@ -507,9 +609,11 @@
       const nextW = startW + (e.clientX - startX);
       if (nextW < 130) {
         sidebar.classList.add('collapsed');
+        syncSidebarState();
         return;
       }
       sidebar.classList.remove('collapsed');
+      syncSidebarState();
       const clamped = Math.min(400, Math.max(192, Math.round(nextW)));
       document.documentElement.style.setProperty('--t3-sidebar-w', `${clamped}px`);
     });
@@ -519,6 +623,7 @@
       dragging = false;
       sidebar.classList.remove('resizing');
       document.body.style.cursor = '';
+      syncSidebarState();
       if (!sidebar.classList.contains('collapsed')) {
         const w = Math.round(sidebar.getBoundingClientRect().width);
         if (w >= 192 && w <= 400) setSidebarWidth(w);
@@ -531,35 +636,53 @@
     resizer.addEventListener('pointercancel', endDrag);
     resizer.addEventListener('dblclick', () => {
       resetSidebarWidth();
+      syncSidebarState();
       showToast('サイドバー幅をリセットしました', 'info', 1600);
     });
+    return resizer;
+  }
 
-    let backdrop = document.querySelector('.t3-sidebar-backdrop');
-    if (!backdrop) {
-      backdrop = document.createElement('div');
-      backdrop.className = 't3-sidebar-backdrop';
-      document.body.appendChild(backdrop);
-    }
+  // Idempotent: safe to call again after the sidebar markup is re-rendered.
+  function initSidebarToggleAndResize() {
+    const sidebar = document.querySelector('.t3-sidebar');
+    if (!sidebar) return;
+    restoreSavedSidebarWidth();
+    if (!sidebar.id) sidebar.id = 't3-sidebar';
+    ensureSidebarResizer(sidebar);
 
-    const isMobile = () => global.innerWidth <= 860;
-    const toggle = () => {
-      if (isMobile()) {
-        const open = sidebar.classList.toggle('mobile-open');
-        backdrop.classList.toggle('visible', open);
-      } else {
-        sidebar.classList.toggle('collapsed');
+    if (!sidebarCtl.bound) {
+      sidebarCtl.bound = true;
+      let backdrop = document.querySelector('.t3-sidebar-backdrop');
+      if (!backdrop) {
+        backdrop = document.createElement('div');
+        backdrop.className = 't3-sidebar-backdrop';
+        document.body.appendChild(backdrop);
       }
-      global.dispatchEvent(new Event('resize'));
-    };
-    const closeMobile = () => {
-      sidebar.classList.remove('mobile-open');
-      backdrop.classList.remove('visible');
-    };
+      sidebarCtl.backdrop = backdrop;
+      backdrop.addEventListener('click', closeMobileSidebar);
 
-    document.querySelectorAll('[data-t3-sidebar-toggle]').forEach((btn) => {
-      btn.addEventListener('click', toggle);
-    });
-    backdrop.addEventListener('click', closeMobile);
+      // Delegated so toggles that are re-rendered (or added later) keep working.
+      document.addEventListener('click', (e) => {
+        if (e.target.closest('[data-t3-sidebar-toggle]')) toggleSidebar();
+      });
+
+      let wasMobile = isMobileSidebar();
+      global.addEventListener('resize', () => {
+        const nowMobile = isMobileSidebar();
+        if (nowMobile !== wasMobile) {
+          wasMobile = nowMobile;
+          const sb = document.querySelector('.t3-sidebar');
+          if (sb && sb.classList.contains('mobile-open')) sb.classList.remove('mobile-open');
+        }
+        syncSidebarState();
+      });
+
+      // Other scripts may flip the sidebar classes directly; keep inert/aria in step.
+      if (typeof MutationObserver === 'function') {
+        new MutationObserver(syncSidebarState).observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+      }
+    }
+    syncSidebarState();
   }
 
   /* ========================================================================
@@ -593,6 +716,33 @@
     const maxOffset = Math.max(14, global.innerWidth - 260);
     const rightPx = Math.min(drawerW + 14, maxOffset);
     document.documentElement.style.setProperty('--t3-popover-right', `${rightPx}px`);
+  }
+
+  // Dim backdrop for the right drawer when it overlays the stage (<=960px).
+  let drawerBackdrop = null;
+  function syncDrawerBackdrop() {
+    const anyOpen = global.innerWidth <= MOBILE_DRAWER_MAX &&
+      !!document.querySelector('.t3-right-drawer:not(.collapsed)');
+    if (!drawerBackdrop) {
+      if (!anyOpen) return;
+      drawerBackdrop = document.createElement('div');
+      drawerBackdrop.className = 't3-right-drawer-backdrop';
+      document.body.appendChild(drawerBackdrop);
+      drawerBackdrop.addEventListener('click', () => {
+        document.querySelectorAll('.t3-right-drawer:not(.collapsed)').forEach((d) => d.classList.add('collapsed'));
+        global.dispatchEvent(new Event('resize'));
+      });
+    }
+    drawerBackdrop.classList.toggle('visible', anyOpen);
+  }
+
+  function closeMobileRightDrawers() {
+    if (global.innerWidth > MOBILE_DRAWER_MAX) return false;
+    const open = document.querySelectorAll('.t3-right-drawer:not(.collapsed)');
+    if (!open.length) return false;
+    open.forEach((d) => d.classList.add('collapsed'));
+    global.dispatchEvent(new Event('resize'));
+    return true;
   }
 
   function initPopoversAndDrawers() {
@@ -666,11 +816,28 @@
       if (!drawer) return;
       const syncBtn = () => {
         const isOpen = !drawer.classList.contains('collapsed');
+        if (!isOpen && drawer.contains(document.activeElement)) {
+          btn.focus({ preventScroll: true });
+        }
         btn.classList.toggle('active', isOpen);
         btn.setAttribute('aria-expanded', String(isOpen));
+        if (!btn.hasAttribute('aria-controls') && drawer.id) btn.setAttribute('aria-controls', drawer.id);
+        setInert(drawer, !isOpen);
+        syncDrawerBackdrop();
         syncPopoverRightOffset();
       };
       syncBtn();
+      // Other scripts may toggle `.collapsed` directly (e.g. initial state); mirror it.
+      if (typeof MutationObserver === 'function') {
+        let lastCollapsed = drawer.classList.contains('collapsed');
+        new MutationObserver(() => {
+          const nowCollapsed = drawer.classList.contains('collapsed');
+          if (nowCollapsed !== lastCollapsed) {
+            lastCollapsed = nowCollapsed;
+            syncBtn();
+          }
+        }).observe(drawer, { attributes: true, attributeFilter: ['class'] });
+      }
       btn.addEventListener('click', () => {
         const willOpen = drawer.classList.contains('collapsed');
         if (willOpen && global.innerWidth <= 960) {
@@ -776,25 +943,46 @@
       });
     });
 
-    global.addEventListener('resize', syncPopoverRightOffset);
+    global.addEventListener('resize', () => {
+      syncPopoverRightOffset();
+      syncDrawerBackdrop();
+    });
     syncPopoverRightOffset();
+    document.querySelectorAll('.t3-right-drawer').forEach((d) => setInert(d, d.classList.contains('collapsed')));
+    syncDrawerBackdrop();
 
-    // Close popovers / modal / help tooltip on Esc
+    // Close open popovers when pressing outside of them (toggle buttons / modal excluded)
+    document.addEventListener('pointerdown', (e) => {
+      const open = document.querySelectorAll('.t3-floating-popover.open');
+      if (!open.length) return;
+      if (e.target.closest('.t3-floating-popover, [data-t3-popover-toggle], .t3-modal-backdrop, .t3-help-tooltip, [data-t3-help]')) return;
+      closeAllPopovers();
+    });
+
+    // Close modal / help tooltip / popovers / overlay drawers on Esc (one layer at a time)
     document.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape') {
-        hideHelpTooltip();
-        document.querySelectorAll('.t3-floating-popover.open').forEach((pop) => {
-          pop.classList.remove('open');
-          const btn = document.querySelector(`[data-t3-popover-toggle="${pop.id}"]`);
-          if (btn) {
-            btn.classList.remove('active');
-            btn.setAttribute('aria-expanded', 'false');
-          }
-        });
-        const modal = document.getElementById('t3GlobalSettingsModal');
-        if (modal && modal.classList.contains('open')) {
-          modal.classList.remove('open');
-        }
+      if (e.key !== 'Escape' || e.isComposing || e.keyCode === 229) return;
+      if (document.querySelector('dialog[open]')) return;
+      const modal = document.getElementById('t3GlobalSettingsModal');
+      if (modal && modal.classList.contains('open')) {
+        e.preventDefault();
+        closeSettingsModal();
+        return;
+      }
+      const hadTooltip = !!activeHelpAnchor;
+      hideHelpTooltip();
+      const hadPopover = !!document.querySelector('.t3-floating-popover.open');
+      if (hadPopover) closeAllPopovers();
+      if (hadTooltip || hadPopover) {
+        e.preventDefault();
+        return;
+      }
+      if (closeMobileRightDrawers()) {
+        e.preventDefault();
+        return;
+      }
+      if (closeMobileSidebar()) {
+        e.preventDefault();
       }
     });
   }
@@ -810,6 +998,7 @@
     if (helpTooltipEl) return helpTooltipEl;
     helpTooltipEl = document.createElement('div');
     helpTooltipEl.className = 't3-help-tooltip';
+    helpTooltipEl.id = 't3HelpTooltip';
     helpTooltipEl.setAttribute('role', 'tooltip');
     helpTooltipEl.innerHTML =
       '<div class="t3-help-tooltip-title"></div>' +
@@ -860,6 +1049,7 @@
     activeHelpAnchor = anchor;
     helpPinned = pinned;
     anchor.setAttribute('aria-expanded', 'true');
+    anchor.setAttribute('aria-describedby', tip.id);
 
     if (title) {
       titleEl.textContent = title;
@@ -961,21 +1151,21 @@
           <div class="t3-card">
             <div class="t3-setting-row-inline">
               <div class="t3-setting-info">
-                <div class="t3-setting-label">外観テーマ</div>
+                <div class="t3-setting-label" id="t3ThemeLabel">外観テーマ</div>
                 <div class="t3-setting-desc">ライト・ダーク・システム連動を切り替えます</div>
               </div>
               <div class="t3-setting-ctrl">
-                <div class="t3-segmented" data-t3-theme-seg>
-                  <button type="button" class="t3-seg-btn" data-theme-val="light">ライト</button>
-                  <button type="button" class="t3-seg-btn" data-theme-val="dark">ダーク</button>
-                  <button type="button" class="t3-seg-btn" data-theme-val="system">自動</button>
+                <div class="t3-segmented" data-t3-theme-seg role="radiogroup" aria-labelledby="t3ThemeLabel">
+                  <button type="button" class="t3-seg-btn" data-theme-val="light" role="radio" aria-checked="false">ライト</button>
+                  <button type="button" class="t3-seg-btn" data-theme-val="dark" role="radio" aria-checked="false">ダーク</button>
+                  <button type="button" class="t3-seg-btn" data-theme-val="system" role="radio" aria-checked="false">自動</button>
                 </div>
               </div>
             </div>
             <div class="t3-setting-row-inline">
               <div class="t3-setting-info">
                 <div class="t3-setting-label">サイドバー幅</div>
-                <div class="t3-setting-desc">ドラッグで変更した幅を既定値（248px）に戻します</div>
+                <div class="t3-setting-desc">ドラッグで変更した幅を既定値（272px）に戻します</div>
               </div>
               <div class="t3-setting-ctrl">
                 <button type="button" class="t3-btn t3-btn-sm" id="t3ResetSidebarBtn">リセット</button>
@@ -987,16 +1177,16 @@
             <div class="t3-setting-row-inline">
               <div class="t3-setting-info">
                 <div class="t3-setting-label">ローカルキャッシュ保管</div>
-                <div class="t3-setting-desc">作業中の設定・セッションを IndexedDB に自動保存して高速復元します</div>
+                <div class="t3-setting-desc">作業中の設定・セッションを IndexedDB に自動保存して高速復元します。OFF にすると新規保存と自動復元を停止します（保存済みデータは下のクリアボタンで消去）。</div>
               </div>
               <div class="t3-setting-ctrl">
                 <label class="t3-switch">
-                  <input type="checkbox" id="t3CacheEnabledToggle">
+                  <input type="checkbox" id="t3CacheEnabledToggle" aria-label="ローカルキャッシュ保管">
                   <span class="t3-switch-track"></span>
                 </label>
               </div>
             </div>
-            <div class="t3-setting-row-inline">
+            <div class="t3-setting-row-inline" data-confirm="two-step">
               <div class="t3-setting-info">
                 <div class="t3-setting-label">キャッシュ使用量</div>
                 <div class="t3-setting-desc" id="t3CacheStatsText">計測中...</div>
@@ -1011,10 +1201,10 @@
             <div class="t3-setting-row-inline">
               <div class="t3-setting-info">
                 <div class="t3-setting-label">バージョン</div>
-                <div class="t3-setting-desc">${appName}</div>
+                <div class="t3-setting-desc">${escapeHtml(appName)}</div>
               </div>
               <div class="t3-setting-ctrl">
-                <span class="t3-badge">v${appVer}</span>
+                <span class="t3-badge">v${escapeHtml(appVer)}</span>
                 <span class="t3-badge t3-badge-accent">Suite v${SUITE_VERSION}</span>
               </div>
             </div>
@@ -1030,9 +1220,28 @@
 
     backdrop.addEventListener('click', (e) => {
       if (e.target === backdrop || e.target.closest('[data-t3-close-settings]')) {
-        backdrop.classList.remove('open');
+        closeSettingsModal();
       }
     });
+
+    // Theme radiogroup: arrow keys move + select (roving tabindex)
+    const themeSeg = backdrop.querySelector('[data-t3-theme-seg]');
+    if (themeSeg) {
+      themeSeg.addEventListener('keydown', (e) => {
+        const keys = ['ArrowRight', 'ArrowDown', 'ArrowLeft', 'ArrowUp', 'Home', 'End'];
+        if (!keys.includes(e.key)) return;
+        const radios = Array.from(themeSeg.querySelectorAll('[role="radio"]'));
+        const cur = radios.indexOf(document.activeElement);
+        let next = cur < 0 ? 0 : cur;
+        if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % radios.length;
+        else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + radios.length) % radios.length;
+        else if (e.key === 'Home') next = 0;
+        else if (e.key === 'End') next = radios.length - 1;
+        e.preventDefault();
+        setTheme(radios[next].getAttribute('data-theme-val'));
+        radios[next].focus();
+      });
+    }
 
     const resetBtn = backdrop.querySelector('#t3ResetSidebarBtn');
     if (resetBtn) {
@@ -1051,9 +1260,27 @@
       });
     }
 
+    // Two-step confirmation: first press arms the button, second press clears.
     const clearBtn = backdrop.querySelector('#t3ClearCacheBtn');
     if (clearBtn) {
+      let armTimer = null;
+      const disarm = () => {
+        clearTimeout(armTimer);
+        armTimer = null;
+        clearBtn.classList.remove('is-confirming');
+        clearBtn.textContent = 'クリア';
+        clearBtn.removeAttribute('aria-describedby');
+      };
+      clearBtn.addEventListener('blur', disarm);
       clearBtn.addEventListener('click', async () => {
+        if (!clearBtn.classList.contains('is-confirming')) {
+          clearBtn.classList.add('is-confirming');
+          clearBtn.textContent = '本当に消去';
+          showToast('保存済みキャッシュをすべて消去します。もう一度押すと実行します', 'warn', 3200);
+          armTimer = setTimeout(disarm, 4000);
+          return;
+        }
+        disarm();
         await Cache.clear();
         await refreshCacheStats();
         showToast('ローカルキャッシュをクリアしました', 'success');
@@ -1074,19 +1301,94 @@
     el.textContent = `${stats.count} 件 · ${formatBytes(stats.totalBytes)} / 80 MB`;
   }
 
-  async function openSettingsModal() {
+  /* Focus management for the settings modal: remember the trigger, move focus in,
+     trap Tab / Shift+Tab inside, make the background inert, restore focus on close. */
+  let settingsTrigger = null;
+
+  const FOCUSABLE_SEL = 'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+
+  function getFocusable(root) {
+    return Array.from(root.querySelectorAll(FOCUSABLE_SEL)).filter((el) => {
+      if (el.hasAttribute('inert') || el.closest('[inert]')) return false;
+      return el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
+    });
+  }
+
+  function isModalOpen() {
+    if (document.querySelector('.t3-modal-backdrop.open')) return true;
+    return Array.from(document.querySelectorAll('[aria-modal="true"]')).some((el) => el.getClientRects().length > 0);
+  }
+
+  function openSettingsModal(trigger) {
     const backdrop = ensureSettingsModal();
     const toggle = backdrop.querySelector('#t3CacheEnabledToggle');
     if (toggle) toggle.checked = isCacheEnabled();
+    if (!backdrop.classList.contains('open')) {
+      settingsTrigger = (trigger && trigger.nodeType === 1 ? trigger : null) ||
+        (document.activeElement && document.activeElement !== document.body ? document.activeElement : null);
+    }
+    // A left drawer left open behind the modal would be confusing on small screens.
+    if (isMobileSidebar()) closeMobileSidebar();
+    hideHelpTooltip();
     backdrop.classList.add('open');
-    await refreshCacheStats();
+    document.querySelectorAll('.t3-shell').forEach((el) => setInert(el, true));
+    const first = getFocusable(backdrop)[0];
+    if (first) first.focus();
+    return refreshCacheStats();
+  }
+
+  function closeSettingsModal() {
+    const backdrop = document.getElementById('t3GlobalSettingsModal');
+    if (!backdrop || !backdrop.classList.contains('open')) return;
+    backdrop.classList.remove('open');
+    document.querySelectorAll('.t3-shell').forEach((el) => setInert(el, false));
+    syncSidebarState();
+    const trigger = settingsTrigger;
+    settingsTrigger = null;
+    if (trigger && document.contains(trigger) && typeof trigger.focus === 'function' && trigger.getClientRects().length > 0) {
+      trigger.focus();
+    } else {
+      const fallback = document.querySelector('[data-t3-open-settings]');
+      if (fallback && fallback.getClientRects().length > 0) fallback.focus();
+    }
   }
 
   function initSettingsTriggers() {
     document.addEventListener('click', (e) => {
-      if (e.target.closest('[data-t3-open-settings]')) {
-        openSettingsModal();
+      const trigger = e.target.closest('[data-t3-open-settings]');
+      if (trigger) openSettingsModal(trigger);
+    });
+    // Tab trap
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const backdrop = document.getElementById('t3GlobalSettingsModal');
+      if (!backdrop || !backdrop.classList.contains('open')) return;
+      const items = getFocusable(backdrop);
+      if (!items.length) {
+        e.preventDefault();
+        return;
       }
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (!backdrop.contains(active)) {
+        e.preventDefault();
+        first.focus();
+      } else if (e.shiftKey && active === first) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && active === last) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+    // Keep focus inside if something steals it while the modal is open
+    document.addEventListener('focusin', (e) => {
+      const backdrop = document.getElementById('t3GlobalSettingsModal');
+      if (!backdrop || !backdrop.classList.contains('open') || backdrop.contains(e.target)) return;
+      if (e.target.closest && e.target.closest('.t3-toast-container')) return;
+      const first = getFocusable(backdrop)[0];
+      if (first) first.focus();
     });
   }
 
@@ -1267,8 +1569,37 @@
     ]
   };
 
+  // Pages that are not registry apps but belong to one (sidebar highlights the related app).
+  const ACTIVE_APP_ALIASES = { guide: 'n-in-1-pdf' };
+
   let _registryCache = null;
   let _registryPromise = null;
+
+  function normalizeSearchText(str) {
+    return String(str == null ? '' : str).normalize('NFKC').toLowerCase();
+  }
+
+  function searchTokens(query) {
+    return normalizeSearchText(query).split(/\s+/).filter(Boolean);
+  }
+
+  function appSearchText(app) {
+    return normalizeSearchText([
+      app.name,
+      app.shortName,
+      app.description,
+      (app.tags || []).join(' '),
+      app.keywords
+    ].filter(Boolean).join(' '));
+  }
+
+  function stableStringify(value) {
+    if (Array.isArray(value)) return '[' + value.map(stableStringify).join(',') + ']';
+    if (value && typeof value === 'object') {
+      return '{' + Object.keys(value).sort().map((k) => JSON.stringify(k) + ':' + stableStringify(value[k])).join(',') + '}';
+    }
+    return JSON.stringify(value);
+  }
 
   function escapeHtml(str) {
     return String(str == null ? '' : str)
@@ -1287,7 +1618,7 @@
   async function loadAppsRegistry(basePath) {
     if (_registryCache) return _registryCache;
     if (!_registryPromise) {
-      const url = joinBase(basePath || './', 'shared/apps.json');
+      const url = joinBase(basePath || './', 'shared/apps.json') + '?v=' + encodeURIComponent(SUITE_VERSION);
       _registryPromise = fetch(url, { cache: 'default' })
         .then((res) => (res.ok ? res.json() : FALLBACK_REGISTRY))
         .catch(() => FALLBACK_REGISTRY)
@@ -1309,11 +1640,13 @@
     const portalHref = joinBase(basePath, 'index.html');
     const portalIcon = joinBase(basePath, suite.portalIcon || 'shared/icons/favicon-portal.svg');
     const isPortal = activeApp === 'portal';
+    const effectiveActive = ACTIVE_APP_ALIASES[activeApp] || activeApp;
+    const isRelated = effectiveActive !== activeApp;
 
     const searchHtml = showSearch
       ? '<div class="t3-search-wrap">' +
           '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>' +
-          '<input type="text" id="portalSearch" class="t3-search-input" placeholder="ツールを検索..." aria-label="ツールを検索">' +
+          '<input type="text" id="portalSearch" class="t3-search-input" placeholder="ツールを検索..." aria-label="ツールを検索" autocomplete="off">' +
           '<span class="t3-kbd">/</span>' +
         '</div>'
       : '';
@@ -1331,12 +1664,12 @@
       const catApps = apps.filter((a) => a.category === cat.id);
       if (!catApps.length) return '';
       const itemsHtml = catApps.map((app) => {
-        const isActive = app.id === activeApp;
+        const isActive = app.id === effectiveActive;
         const href = joinBase(basePath, app.href);
         const iconSvg = NAV_ICON_SVGS[app.navIcon] || NAV_ICON_SVGS.box;
         const kbdHtml = (showSearch && app.shortcut) ? '<span class="t3-kbd">' + escapeHtml(app.shortcut) + '</span>' : '';
         return (
-          '<a href="' + escapeHtml(href) + '" class="t3-nav-item' + (isActive ? ' active' : '') + '"' + (isActive ? ' aria-current="page"' : '') + '>' +
+          '<a href="' + escapeHtml(href) + '" data-search="' + escapeHtml(appSearchText(app)) + '" class="t3-nav-item' + (isActive ? ' active' : '') + '"' + (isActive ? (isRelated ? ' aria-current="true"' : ' aria-current="page"') : '') + '>' +
             iconSvg +
             '<span class="t3-nav-label">' + escapeHtml(app.shortName || app.name) + '</span>' +
             kbdHtml +
@@ -1345,7 +1678,7 @@
       }).join('');
       return (
         '<div class="t3-nav-group-label">' + escapeHtml(cat.label) + '</div>' +
-        '<nav class="t3-nav-list" aria-label="' + escapeHtml(cat.label) + '">' + itemsHtml + '</nav>'
+        '<nav class="t3-nav-list" data-nav-cat="' + escapeHtml(cat.id) + '" aria-label="' + escapeHtml(cat.label) + '">' + itemsHtml + '</nav>'
       );
     }).join('');
 
@@ -1375,18 +1708,30 @@
       '</div>';
   }
 
+  const portalCtl = { applyFilter: null, shortcutMap: {}, shortcutsBound: false };
+
   function renderPortalFromRegistry(portalEl, registry) {
     const basePath = resolveBasePath(portalEl);
     const suite = registry.suite || FALLBACK_REGISTRY.suite;
     const categories = registry.categories || [];
     const apps = registry.apps || [];
 
-    const filterBtnsHtml =
-      '<button type="button" class="t3-seg-btn active" data-cat="all" role="tab" aria-selected="true">すべて (' + apps.length + ')</button>' +
-      categories.map((cat) => {
-        const count = apps.filter((a) => a.category === cat.id).length;
-        return '<button type="button" class="t3-seg-btn" data-cat="' + escapeHtml(cat.id) + '" role="tab" aria-selected="false">' + escapeHtml(cat.label) + ' (' + count + ')</button>';
-      }).join('');
+    const tabsMeta = [{ id: 'all', label: 'すべて', total: apps.length }].concat(
+      categories.map((cat) => ({
+        id: cat.id,
+        label: cat.label,
+        total: apps.filter((a) => a.category === cat.id).length
+      }))
+    );
+
+    const filterBtnsHtml = tabsMeta.map((t, i) => (
+      '<button type="button" class="t3-seg-btn' + (i === 0 ? ' active' : '') + '" id="portalTab-' + escapeHtml(t.id) + '"' +
+        ' data-cat="' + escapeHtml(t.id) + '" data-label="' + escapeHtml(t.label) + '"' +
+        ' role="tab" aria-selected="' + (i === 0 ? 'true' : 'false') + '" aria-controls="portalList"' +
+        ' tabindex="' + (i === 0 ? '0' : '-1') + '">' +
+        escapeHtml(t.label) + ' (' + t.total + ')' +
+      '</button>'
+    )).join('');
 
     const sectionsHtml = categories.map((cat) => {
       const catApps = apps.filter((a) => a.category === cat.id);
@@ -1396,7 +1741,7 @@
         const tagsHtml = (app.tags || []).map((t) => '<span class="tool-tag">' + escapeHtml(t) + '</span>').join('');
         const kbdHtml = app.shortcut ? '<span class="t3-kbd">' + escapeHtml(app.shortcut) + '</span>' : '';
         return (
-          '<a href="' + escapeHtml(joinBase(basePath, app.href)) + '" class="tool-card" data-category="' + escapeHtml(app.category) + '" data-keywords="' + escapeHtml(app.keywords || '') + '">' +
+          '<a href="' + escapeHtml(joinBase(basePath, app.href)) + '" class="tool-card" data-category="' + escapeHtml(app.category) + '" data-keywords="' + escapeHtml(app.keywords || '') + '" data-search="' + escapeHtml(appSearchText(app)) + '">' +
             '<div class="tool-card-top">' +
               (APP_ICON_SVGS[app.id] || ('<img src="' + escapeHtml(joinBase(basePath, app.icon)) + '" alt="" class="t3-app-icon-img">')) +
               '<div class="tool-card-meta">' +
@@ -1433,28 +1778,42 @@
           filterBtnsHtml +
         '</div>' +
       '</div>' +
-      sectionsHtml +
-      '<div id="portalEmpty" class="portal-empty hidden">条件に一致するツールが見つかりませんでした。</div>' +
+      '<div id="portalList" class="portal-list" role="tabpanel" aria-labelledby="portalTab-all">' +
+        sectionsHtml +
+        '<div id="portalEmpty" class="portal-empty hidden" role="status" aria-live="polite">条件に一致するツールが見つかりませんでした。</div>' +
+      '</div>' +
       '<footer class="portal-footer">' +
         '<span class="t3-copyright">' + escapeHtml(suite.copyright || COPYRIGHT) + '</span>' +
         '<span class="t3-copyright">Suite v' + escapeHtml(suite.version || SUITE_VERSION) + '</span>' +
       '</footer>';
 
-    // Wire portal search, category filter & keyboard shortcuts dynamically
+    // Wire portal search, category tabs & keyboard shortcuts
     const searchInput = document.getElementById('portalSearch');
     const filterBar = document.getElementById('categoryFilter');
+    const panel = document.getElementById('portalList');
+    const tabs = Array.from(filterBar.querySelectorAll('[role="tab"]'));
     const cards = Array.from(portalEl.querySelectorAll('.tool-card'));
     const sections = Array.from(portalEl.querySelectorAll('.portal-section'));
     const emptyEl = document.getElementById('portalEmpty');
     let activeCat = 'all';
 
     function applyFilter() {
-      const q = (searchInput ? searchInput.value : '').trim().toLowerCase();
+      const input = document.getElementById('portalSearch');
+      const tokens = searchTokens(input ? input.value : '');
+      const textMatch = (card) => {
+        const hay = card.dataset.search || '';
+        return tokens.every((t) => hay.includes(t));
+      };
+      const perCat = {};
+      let matchedTotal = 0;
       let visibleTotal = 0;
       cards.forEach((card) => {
-        const catOk = activeCat === 'all' || card.dataset.category === activeCat;
-        const hay = (card.textContent + ' ' + (card.dataset.keywords || '')).toLowerCase();
-        const show = catOk && (!q || hay.includes(q));
+        const m = textMatch(card);
+        if (m) {
+          matchedTotal++;
+          perCat[card.dataset.category] = (perCat[card.dataset.category] || 0) + 1;
+        }
+        const show = m && (activeCat === 'all' || card.dataset.category === activeCat);
         card.classList.toggle('hidden', !show);
         if (show) visibleTotal++;
       });
@@ -1462,70 +1821,139 @@
         const anyVisible = sec.querySelectorAll('.tool-card:not(.hidden)').length > 0;
         sec.classList.toggle('hidden', !anyVisible);
       });
+      tabs.forEach((tab) => {
+        const id = tab.dataset.cat;
+        const n = id === 'all' ? matchedTotal : (perCat[id] || 0);
+        tab.textContent = tab.dataset.label + ' (' + n + ')';
+      });
       if (emptyEl) emptyEl.classList.toggle('hidden', visibleTotal > 0);
-    }
 
-    if (searchInput) searchInput.addEventListener('input', applyFilter);
-    if (filterBar) {
-      filterBar.addEventListener('click', (e) => {
-        const btn = e.target.closest('[data-cat]');
-        if (!btn) return;
-        activeCat = btn.dataset.cat;
-        filterBar.querySelectorAll('[data-cat]').forEach((b) => {
-          const isAct = b === btn;
-          b.classList.toggle('active', isAct);
-          b.setAttribute('aria-selected', String(isAct));
-        });
-        applyFilter();
+      // The sidebar search also narrows the sidebar's own tool list.
+      document.querySelectorAll('.t3-sidebar .t3-nav-item[data-search]').forEach((item) => {
+        item.classList.toggle('hidden', !tokens.every((t) => item.dataset.search.includes(t)));
+      });
+      document.querySelectorAll('.t3-sidebar nav[data-nav-cat]').forEach((nav) => {
+        const any = nav.querySelector('.t3-nav-item:not(.hidden)');
+        nav.classList.toggle('hidden', !any);
+        const label = nav.previousElementSibling;
+        if (label && label.classList.contains('t3-nav-group-label')) label.classList.toggle('hidden', !any);
       });
     }
 
-    const shortcutMap = {};
-    apps.forEach((a) => {
-      if (a.shortcut) shortcutMap[String(a.shortcut)] = joinBase(basePath, a.href);
+    function selectTab(btn, focus) {
+      activeCat = btn.dataset.cat;
+      tabs.forEach((b) => {
+        const isAct = b === btn;
+        b.classList.toggle('active', isAct);
+        b.setAttribute('aria-selected', String(isAct));
+        b.setAttribute('tabindex', isAct ? '0' : '-1');
+      });
+      panel.setAttribute('aria-labelledby', btn.id);
+      if (focus) btn.focus();
+      applyFilter();
+    }
+
+    if (searchInput) searchInput.addEventListener('input', applyFilter);
+    filterBar.addEventListener('click', (e) => {
+      const btn = e.target.closest('[role="tab"]');
+      if (btn) selectTab(btn, false);
+    });
+    filterBar.addEventListener('keydown', (e) => {
+      const cur = tabs.indexOf(document.activeElement);
+      if (cur < 0) return;
+      let next = -1;
+      if (e.key === 'ArrowRight' || e.key === 'ArrowDown') next = (cur + 1) % tabs.length;
+      else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') next = (cur - 1 + tabs.length) % tabs.length;
+      else if (e.key === 'Home') next = 0;
+      else if (e.key === 'End') next = tabs.length - 1;
+      if (next < 0) return;
+      e.preventDefault();
+      selectTab(tabs[next], true);
     });
 
-    document.addEventListener('keydown', (e) => {
-      const tag = (e.target.tagName || '').toLowerCase();
-      const editing = tag === 'input' || tag === 'textarea' || e.target.isContentEditable;
-      if (e.key === '/' && !editing && searchInput) {
-        e.preventDefault();
-        searchInput.focus();
-        searchInput.select();
-      } else if (e.key === 'Escape' && searchInput && document.activeElement === searchInput) {
-        searchInput.value = '';
-        searchInput.blur();
-        applyFilter();
-      } else if (!editing && !e.ctrlKey && !e.metaKey && !e.altKey) {
-        if (shortcutMap[e.key]) {
-          location.href = shortcutMap[e.key];
-        } else if (e.key === 't' || e.key === 'T') {
-          cycleTheme();
-        }
-      }
+    portalCtl.applyFilter = applyFilter;
+    portalCtl.shortcutMap = {};
+    apps.forEach((a) => {
+      if (a.shortcut) portalCtl.shortcutMap[String(a.shortcut)] = joinBase(basePath, a.href);
     });
+
+    if (!portalCtl.shortcutsBound) {
+      portalCtl.shortcutsBound = true;
+      document.addEventListener('keydown', (e) => {
+        if (e.isComposing || e.keyCode === 229) return; // IME composition
+        if (isModalOpen()) return;                      // no page shortcuts behind a dialog
+        const input = document.getElementById('portalSearch');
+        const tag = (e.target.tagName || '').toLowerCase();
+        const editing = tag === 'input' || tag === 'textarea' || tag === 'select' || e.target.isContentEditable;
+        const plain = !e.ctrlKey && !e.metaKey && !e.altKey;
+        if (e.key === '/' && !editing && plain && input) {
+          e.preventDefault();
+          input.focus();
+          input.select();
+        } else if (e.key === 'Escape') {
+          if (e.defaultPrevented) return;
+          const inSearch = input && document.activeElement === input;
+          if (input && (inSearch || (!editing && input.value))) {
+            input.value = '';
+            if (inSearch) input.blur();
+            if (portalCtl.applyFilter) portalCtl.applyFilter();
+          }
+        } else if (!editing && plain) {
+          if (portalCtl.shortcutMap[e.key]) {
+            location.href = portalCtl.shortcutMap[e.key];
+          } else if (e.key === 't' || e.key === 'T') {
+            cycleTheme();
+          }
+        }
+      });
+    }
   }
 
-  async function initRegistryShell() {
+  let _renderedRegistryKey = null;
+
+  function renderShell(registry) {
     const sidebarEl = document.querySelector('[data-t3-sidebar]');
     const portalEl = document.querySelector('[data-t3-portal]');
-    if (!sidebarEl && !portalEl) return;
-    const basePath = resolveBasePath(sidebarEl || portalEl);
-    const registry = await loadAppsRegistry(basePath);
+    const prevInput = document.getElementById('portalSearch');
+    const prevSearch = prevInput ? prevInput.value : '';
     if (sidebarEl) renderSidebarMarkup(sidebarEl, registry);
     if (portalEl) renderPortalFromRegistry(portalEl, registry);
+    _renderedRegistryKey = stableStringify(registry);
+    const input = document.getElementById('portalSearch');
+    if (input && prevSearch) {
+      input.value = prevSearch;
+      if (portalCtl.applyFilter) portalCtl.applyFilter();
+    }
+    initSidebarToggleAndResize();
+    const mode = getSavedThemeMode();
+    updateThemeButtons(resolveTheme(mode), mode);
   }
 
-  async function boot() {
+  // Paint the shell immediately from the built-in registry (identical to shared/apps.json
+  // for the shipped suite), then fetch the authoritative registry and re-render only on a diff.
+  function initRegistryShell() {
+    const sidebarEl = document.querySelector('[data-t3-sidebar]');
+    const portalEl = document.querySelector('[data-t3-portal]');
+    if (!sidebarEl && !portalEl) return Promise.resolve();
+    const basePath = resolveBasePath(sidebarEl || portalEl);
+    renderShell(_registryCache || FALLBACK_REGISTRY);
+    return loadAppsRegistry(basePath).then((registry) => {
+      if (stableStringify(registry) !== _renderedRegistryKey) renderShell(registry);
+    });
+  }
+
+  function boot() {
     initTheme();
     initSteppers();
     initPopoversAndDrawers();
     initHelpTooltips();
-    await initRegistryShell();
-    initSidebarToggleAndResize();
+    restoreSavedSidebarWidth();
     initSettingsTriggers();
+    const shellReady = initRegistryShell();
+    initSidebarToggleAndResize();
     const mode = getSavedThemeMode();
     updateThemeButtons(resolveTheme(mode), mode);
+    return shellReady;
   }
 
   if (document.readyState === 'loading') {

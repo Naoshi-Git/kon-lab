@@ -1,5 +1,5 @@
 /**
- * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v2.4.0)
+ * N-in-1 PDF Obsidian-Inspired Explorer Tree Renderer (v2.7.0)
  * - In N-up mode (slotsPerSheet >= 2): 3-level hierarchy (PDF > Sheet > Page)
  * - In 1-up mode (slotsPerSheet === 1): Flat 2-level hierarchy (PDF > Page)
  * - Supports cross-PDF page drag-and-drop with source-origin pills
@@ -14,6 +14,7 @@
     sheet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 12h18"/><path d="M12 3v18"/></svg>',
     page: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/></svg>',
     duplicate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="13" height="13" x="9" y="9" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>',
+    rotate: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 4v6h-6M20 10a8 8 0 1 0 .4 5"/></svg>',
     blank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2.5" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="18" x="4" y="3" rx="2"/></svg>',
     eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/></svg>',
     eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
@@ -26,6 +27,7 @@
 
   let dragPayload = null;
   let dragCollapseSnapshot = null;
+  let dropTarget = null;
 
   function collapseForDrag(container, payload) {
     if (!container || !payload) return;
@@ -100,6 +102,7 @@
 
     rowEl.addEventListener('dragstart', (e) => {
       dragPayload = payload;
+      dropTarget = null;
       rowEl.classList.add('is-dragging');
       e.dataTransfer.effectAllowed = 'move';
       try {
@@ -116,6 +119,7 @@
 
     rowEl.addEventListener('dragend', () => {
       dragPayload = null;
+      dropTarget = null;
       rowEl.classList.remove('is-dragging');
       clearDropHighlights(container);
       restoreDragCollapse();
@@ -126,39 +130,178 @@
       e.preventDefault();
       e.dataTransfer.dropEffect = 'move';
       const mode = typeof getDropMode === 'function' ? getDropMode(dragPayload) : 'before-after';
-      if (mode === 'into') {
-        rowEl.classList.remove('drop-before', 'drop-after');
-        rowEl.classList.add('drop-into');
-      } else {
-        rowEl.classList.remove('drop-into');
+      let position = 'into';
+      if (mode !== 'into') {
         const rect = rowEl.getBoundingClientRect();
-        const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
-        rowEl.classList.toggle('drop-before', pos === 'before');
-        rowEl.classList.toggle('drop-after', pos === 'after');
+        position = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
+      }
+      if (dropTarget?.row !== rowEl || dropTarget.position !== position) {
+        clearDropHighlights(container);
+        rowEl.classList.add(`drop-${position}`);
+        dropTarget = { row: rowEl, position };
       }
     });
 
-    rowEl.addEventListener('dragleave', () => {
+    rowEl.addEventListener('dragleave', (e) => {
+      if (rowEl.contains(e.relatedTarget)) return;
+      if (dropTarget?.row === rowEl) dropTarget = null;
       rowEl.classList.remove('drop-before', 'drop-after', 'drop-into');
     });
 
     rowEl.addEventListener('drop', (e) => {
-      if (!dragPayload || !canAcceptDrop(dragPayload)) return;
+      if (!dragPayload || dropTarget?.row !== rowEl) return;
       e.preventDefault();
       e.stopPropagation();
-      const mode = typeof getDropMode === 'function' ? getDropMode(dragPayload) : 'before-after';
       const activePayload = dragPayload;
+      const { position } = dropTarget;
       dragPayload = null;
-      clearDropHighlights(container);
-      restoreDragCollapse();
-      if (mode === 'into') {
-        onDropAction(activePayload, 'into');
-      } else {
-        const rect = rowEl.getBoundingClientRect();
-        const pos = (e.clientY - rect.top) < rect.height / 2 ? 'before' : 'after';
-        onDropAction(activePayload, pos);
+      dropTarget = null;
+      try {
+        onDropAction(activePayload, position);
+      } finally {
+        clearDropHighlights(container);
+        restoreDragCollapse();
       }
     });
+  }
+
+  function visibleTreeRows(container) {
+    return Array.from(container.querySelectorAll('.n1-exp-row'))
+      .filter((row) => !row.closest('.n1-exp-children.collapsed'));
+  }
+
+  function handleTreeKey(event) {
+    const row = event.target;
+    if (!row.matches('.n1-exp-row') || event.altKey || event.ctrlKey || event.metaKey) return;
+    const rows = visibleTreeRows(event.currentTarget);
+    const index = rows.indexOf(row);
+    let target;
+    switch (event.key) {
+      case 'ArrowDown': target = rows[index + 1]; break;
+      case 'ArrowUp': target = rows[index - 1]; break;
+      case 'Home': target = rows[0]; break;
+      case 'End': target = rows.at(-1); break;
+      case 'ArrowRight':
+        if (row.getAttribute('aria-expanded') === 'false') row.querySelector('.n1-exp-chevron')?.click();
+        else target = row.parentElement.querySelector(':scope > .n1-exp-children:not(.collapsed) .n1-exp-row');
+        break;
+      case 'ArrowLeft':
+        if (row.getAttribute('aria-expanded') === 'true') row.querySelector('.n1-exp-chevron')?.click();
+        else target = row.parentElement.closest('.n1-exp-children')?.previousElementSibling;
+        break;
+      case 'Enter':
+      case ' ': row.click(); break;
+      default: return;
+    }
+    event.preventDefault();
+    target?.focus();
+  }
+
+  function chooseDestination(container, destinations, onMove) {
+    const dialog = document.createElement('dialog');
+    dialog.className = 'n1-exp-move-dialog';
+    const form = document.createElement('form');
+    form.method = 'dialog';
+    const label = document.createElement('label');
+    label.textContent = '移動先のPDF';
+    const select = document.createElement('select');
+    select.className = 't3-select';
+    for (const doc of destinations) select.add(new Option(doc.name, doc.id));
+    label.append(select);
+    const cancel = document.createElement('button');
+    cancel.type = 'submit';
+    cancel.value = 'cancel';
+    cancel.className = 't3-btn t3-btn-sm';
+    cancel.textContent = 'キャンセル';
+    const move = document.createElement('button');
+    move.type = 'submit';
+    move.value = 'move';
+    move.className = 't3-btn t3-btn-primary t3-btn-sm';
+    move.textContent = '末尾へ移動';
+    const actions = document.createElement('div');
+    actions.append(cancel, move);
+    form.append(label, actions);
+    dialog.setAttribute('aria-label', '別のPDFにページを移動');
+    dialog.append(form);
+    dialog.addEventListener('close', () => {
+      if (dialog.returnValue === 'move') onMove(select.value);
+      dialog.remove();
+    });
+    container.closest('.n1-explorer-drawer').append(dialog);
+    dialog.showModal();
+    select.focus();
+  }
+
+  function createDownloadUrls() {
+    const urls = new Map();
+    function release(url) {
+      clearTimeout(urls.get(url));
+      URL.revokeObjectURL(url);
+      urls.delete(url);
+    }
+    function clear() {
+      for (const url of urls.keys()) release(url);
+    }
+    return {
+      create(blob) {
+        clear();
+        const url = URL.createObjectURL(blob);
+        urls.set(url, setTimeout(() => release(url), 30000));
+        return url;
+      },
+      clear
+    };
+  }
+
+  // A navigation can abort an IndexedDB write. Keep only pending layout metadata in this tab.
+  function createWorkspaceJournal(cacheKey) {
+    const key = `${cacheKey}:pending-workspace`;
+    let lastWrite = 0;
+    function read() {
+      try {
+        return JSON.parse(sessionStorage.getItem(key));
+      } catch (_) {
+        return null;
+      }
+    }
+    return {
+      write(workspaceState) {
+        const savedAt = Math.max(Date.now(), lastWrite + 1);
+        lastWrite = savedAt;
+        try {
+          sessionStorage.setItem(key, JSON.stringify({ savedAt, workspaceState }));
+        } catch (_) {
+          // IndexedDB still saves in environments that restrict sessionStorage.
+        }
+        return savedAt;
+      },
+      clear(savedAt) {
+        try {
+          if (savedAt === undefined || read()?.savedAt === savedAt) sessionStorage.removeItem(key);
+        } catch (_) {}
+      },
+      newerThan(savedAt, entries) {
+        const pending = read();
+        const docs = pending?.workspaceState?.documents;
+        if (!Array.isArray(docs) || pending.savedAt <= (savedAt || 0)) return null;
+        const ids = new Set(entries.map((entry) => entry.id));
+        const canRestore = docs.every((doc) => ids.has(doc.sourceId) &&
+          doc.items.every((item) => item.blank || ids.has(item.sourceId)));
+        return canRestore ? pending.workspaceState : null;
+      }
+    };
+  }
+
+  function applyPagePreview(Model, img, bitmap, autoRotate = false) {
+    const cellW = Number(img.dataset.slotW);
+    const cellH = Number(img.dataset.slotH);
+    const auto = autoRotate ? Model.getA3AutoRotation(bitmap.width, bitmap.height, cellW, cellH) : 0;
+    const rotation = Number(img.dataset.rotation) + auto;
+    const fit = Model.getPageFit(bitmap.width, bitmap.height, cellW, cellH, 1, rotation);
+    img.style.width = `${100 * bitmap.width * fit / cellW}%`;
+    img.style.height = `${100 * bitmap.height * fit / cellH}%`;
+    img.style.setProperty('--page-rotation', `${rotation}deg`);
+    img.src = bitmap.url;
   }
 
   function renderExplorerTree(ctx) {
@@ -174,6 +317,12 @@
       formatBytes,
       callbacks
     } = ctx;
+
+    container.onkeydown = handleTreeKey;
+    const focusedRow = container.contains(document.activeElement)
+      ? document.activeElement.closest('.n1-exp-row')
+      : null;
+    const focusedControl = focusedRow ? document.activeElement.getAttribute('aria-label') : null;
 
     if (documents.length === 0) {
       container.innerHTML = '<div class="n1-drawer-empty">PDFを読み込むとエクスプローラーに階層表示されます</div>';
@@ -262,6 +411,13 @@
         pills.push(srcPill);
       }
 
+      if (it.rotation) {
+        const rotationPill = document.createElement('span');
+        rotationPill.className = 'n1-exp-pill is-rotation';
+        rotationPill.textContent = `${it.rotation}°`;
+        pills.push(rotationPill);
+      }
+
       const itemActions = document.createElement('span');
       itemActions.className = 'n1-exp-actions';
 
@@ -273,6 +429,9 @@
       );
 
       if (it.type === 'page') {
+        const rotateButton = createActionButton(ICONS.rotate, '90°回転', '', () => callbacks.onRotateItem(doc, it.uid));
+        rotateButton.dataset.action = 'rotate';
+        itemActions.append(rotateButton);
         if (a3Mode && typeof callbacks.onToggleA3Full === 'function') {
           itemActions.appendChild(
             createActionButton(
@@ -306,6 +465,12 @@
         itemActions.appendChild(
           createActionButton(ICONS.trash, '空白頁を削除', 'is-danger', () => callbacks.onRemoveItem(doc, it.uid))
         );
+      }
+      if (documents.length > 1) {
+        itemActions.append(createActionButton(ICONS.pdf, '別のPDFに移動', '', () => {
+          chooseDestination(container, documents.filter((target) => target.id !== doc.id),
+            (targetId) => callbacks.onAppendItemToDoc(doc.id, it.uid, targetId));
+        }));
       }
 
       itemRow.append(itemGrip, itemIcon, itemLabel, ...pills, itemActions);
@@ -580,10 +745,24 @@
     }
 
     container.replaceChildren(frag);
+    if (focusedRow) {
+      const { nodeKind, docId, sheetIdx, itemUid } = focusedRow.dataset;
+      const rows = visibleTreeRows(container);
+      const row = rows.find((candidate) => itemUid
+        ? candidate.dataset.itemUid === itemUid
+        : candidate.dataset.docId === docId && candidate.dataset.nodeKind === nodeKind && candidate.dataset.sheetIdx === sheetIdx)
+        || rows.find((candidate) => candidate.dataset.docId === docId)
+        || rows[0];
+      const control = focusedControl && row?.querySelector(`button[aria-label="${CSS.escape(focusedControl)}"]:not(:disabled)`);
+      (control || row)?.focus({ preventScroll: true });
+    }
   }
 
   root.N1ExplorerUI = {
     ICONS,
+    createDownloadUrls,
+    createWorkspaceJournal,
+    applyPagePreview,
     formatShortSourceName,
     renderExplorerTree
   };

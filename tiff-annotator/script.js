@@ -1,9 +1,10 @@
 /**
- * TIFF Annotator v2.2.0 — Web Tools
+ * TIFF Annotator v2.7.0 — Web Tools
  * - 60fps HiDPI Canvas renderer with KonLabT3.createLRUMap(12) bitmap cache & rAF dirty-flag scheduler
  * - Multi-image workflow with per-image markers, view transform, and Undo/Redo history
  * - Fully editable color classes (native color picker + preset swatches, inline label, visibility toggle, add/delete)
  * - Debounced (800ms) session persistence to KonLabT3.Cache (IndexedDB, up to 40 MB blobs) & localStorage prefs
+ * - Synchronous lightweight annotation snapshot in localStorage (quick-state) so an immediate reload/leave never loses the last point
  * - High-quality JPEG (single & batch with configurable quality) and UTF-8 BOM CSV export
  */
 (function () {
@@ -14,6 +15,9 @@
   // =========================================================================
   const PREFS_KEY = 'tiff-annotator-prefs-v2';
   const SESSION_CACHE_KEY = 'tiff-annotator-session-v2';
+  const QUICK_STATE_KEY = 'tiff-annotator-quick-state-v1';
+  const APP_VERSION = '2.7.0';
+  const TIFF_DECODE_ERROR = 'TIFF画像のデコードに失敗しました（破損または未対応の形式です）。';
   const MAX_SESSION_BLOB_BYTES = 40 * 1024 * 1024; // 40 MB total blob budget
   const SESSION_SAVE_DEBOUNCE_MS = 800;
   const MAX_CLASSES = 15;
@@ -143,6 +147,8 @@
     classes: DEFAULT_CLASSES.map((c) => ({ ...c })),
     activeClassId: DEFAULT_CLASSES[0].id,
     expandedPresetClassId: null,
+    // Definitions of classes removed in this session (id -> { ...class, index }), used to re-register them on Undo.
+    deletedClasses: new Map(),
 
     radius: 10,
     thickness: 2,
@@ -194,6 +200,10 @@
   };
 
   let sessionSaveTimer = null;
+  let quickSaveQueued = false;
+  let sessionCleared = false;
+  let skippedLargeNotified = false;
+  const bitmapErrorNotified = new Set();
 
   // =========================================================================
   // Helpers
@@ -336,13 +346,92 @@
   // =========================================================================
   // Session Cache Persistence (KonLabT3.Cache — IndexedDB, 800ms debounce)
   // =========================================================================
+  function isSessionCacheEnabled() {
+    return !!(window.KonLabT3 && window.KonLabT3.Cache && window.KonLabT3.Cache.isEnabled());
+  }
+
+  // ---- Quick state (localStorage, synchronous) -----------------------------
+  // Lightweight annotations + class definitions only; blobs stay in IndexedDB.
+  function removeQuickState() {
+    try { localStorage.removeItem(QUICK_STATE_KEY); } catch (_) {}
+  }
+
+  function saveQuickStateNow() {
+    quickSaveQueued = false;
+    if (sessionCleared || !isSessionCacheEnabled()) {
+      removeQuickState();
+      return;
+    }
+    if (state.files.length === 0) {
+      removeQuickState();
+      return;
+    }
+    try {
+      const active = getActiveFile();
+      localStorage.setItem(
+        QUICK_STATE_KEY,
+        JSON.stringify({
+          version: APP_VERSION,
+          savedAt: Date.now(),
+          activeFileName: active ? active.originalName : null,
+          activeClassId: state.activeClassId,
+          classes: state.classes.map((c) => ({ id: c.id, color: c.color, name: c.name, visible: c.visible !== false })),
+          files: state.files.map((f) => ({
+            name: f.originalName,
+            size: f.blob ? f.blob.size : 0,
+            annotations: f.annotations.map((a) => ({ id: a.id, x: a.x, y: a.y, classId: a.classId, color: resolveMarkerColor(a) }))
+          }))
+        })
+      );
+    } catch (_) {
+      // quota / privacy mode: IndexedDB path still works
+    }
+  }
+
+  // Coalesce multiple state changes in one event handler into a single sync write that runs
+  // right after the handler finishes (so it always captures the post-mutation state).
+  function queueQuickStateSave() {
+    if (quickSaveQueued) return;
+    quickSaveQueued = true;
+    Promise.resolve().then(() => {
+      if (quickSaveQueued) saveQuickStateNow();
+    });
+  }
+
+  function readQuickState() {
+    if (!isSessionCacheEnabled()) return null;
+    try {
+      const raw = localStorage.getItem(QUICK_STATE_KEY);
+      if (!raw) return null;
+      const q = JSON.parse(raw);
+      if (!q || !Array.isArray(q.files) || !Number.isFinite(q.savedAt)) return null;
+      return q;
+    } catch (_) {
+      return null;
+    }
+  }
+
   function scheduleSessionSave() {
-    if (!window.KonLabT3 || !window.KonLabT3.Cache || !window.KonLabT3.Cache.isEnabled()) return;
+    sessionCleared = false;
+    queueQuickStateSave();
+    if (!isSessionCacheEnabled()) return;
     if (sessionSaveTimer !== null) clearTimeout(sessionSaveTimer);
     sessionSaveTimer = setTimeout(() => {
       sessionSaveTimer = null;
       saveSessionToCache();
     }, SESSION_SAVE_DEBOUNCE_MS);
+  }
+
+  // Image add / remove / clear: persist blobs to IndexedDB right away (no debounce).
+  function saveSessionImmediately() {
+    sessionCleared = false;
+    saveQuickStateNow();
+    if (sessionSaveTimer !== null) {
+      clearTimeout(sessionSaveTimer);
+      sessionSaveTimer = null;
+    }
+    if (!isSessionCacheEnabled()) return;
+    saveSessionToCache().catch((err) => console.warn('Session save skipped:', err && err.message));
   }
 
   async function saveSessionToCache() {
@@ -354,11 +443,13 @@
     }
 
     let blobBytesUsed = 0;
+    let skippedCount = 0;
     const serializedFiles = [];
 
     for (const f of state.files) {
       const blobSize = f.blob ? f.blob.size : 0;
       if (!f.blob || blobBytesUsed + blobSize > MAX_SESSION_BLOB_BYTES) {
+        skippedCount++;
         continue;
       }
       blobBytesUsed += blobSize;
@@ -374,10 +465,19 @@
       });
     }
 
+    if (skippedCount > 0 && !skippedLargeNotified) {
+      skippedLargeNotified = true;
+      notify(
+        `キャッシュ容量（${Math.round(MAX_SESSION_BLOB_BYTES / 1024 / 1024)} MB）を超える画像 ${skippedCount} 件は、次回起動時の自動復元の対象外です（打点は画面上で保持されます）`,
+        'warn',
+        5200
+      );
+    }
+
     if (serializedFiles.length === 0) return;
 
     const payload = {
-      version: '2.2.0',
+      version: APP_VERSION,
       savedAt: Date.now(),
       activeFileId: serializedFiles.some((f) => f.id === state.activeFileId)
         ? state.activeFileId
@@ -490,6 +590,9 @@
         ? cached.activeFileId
         : restoredFiles[0].id;
 
+      // A newer localStorage quick-state (e.g. reload within the 800ms debounce) wins for annotations/classes.
+      mergeQuickStateIntoSession(Number(cached.savedAt) || 0);
+
       const active = getActiveFile();
       if (active) {
         await ensureFileBitmap(active);
@@ -504,6 +607,69 @@
       console.warn('Session restore skipped:', err);
       return false;
     }
+  }
+
+  function mergeQuickStateIntoSession(idbSavedAt) {
+    const quick = readQuickState();
+    if (!quick || quick.savedAt <= idbSavedAt) return false;
+
+    const takenQuick = new Set();
+    const matched = new Map();
+    state.files.forEach((f) => {
+      const size = f.blob ? f.blob.size : 0;
+      const idx = quick.files.findIndex((q, i) =>
+        !takenQuick.has(i) && q && q.name === f.originalName && (Number(q.size) || 0) === size);
+      if (idx !== -1) {
+        takenQuick.add(idx);
+        matched.set(f.id, quick.files[idx]);
+      }
+    });
+    if (matched.size === 0) return false;
+
+    if (Array.isArray(quick.classes) && quick.classes.length > 0) {
+      state.classes = quick.classes.slice(0, MAX_CLASSES).map((c, i) => ({
+        id: String((c && c.id) || `cls_${i + 1}`),
+        color: /^#[0-9a-f]{6}$/i.test((c && c.color) || '') ? c.color.toLowerCase() : '#ff00ff',
+        name: String((c && c.name) || `クラス ${i + 1}`),
+        visible: !c || c.visible !== false
+      }));
+      const maxCls = state.classes.reduce((m, c) => {
+        const match = /^cls_(\d+)$/.exec(c.id);
+        return match ? Math.max(m, parseInt(match[1], 10)) : m;
+      }, 5);
+      state.nextClassSeq = Math.max(state.nextClassSeq, maxCls + 1);
+    }
+    state.activeClassId = (quick.activeClassId && getClassById(quick.activeClassId))
+      ? quick.activeClassId
+      : state.classes[0].id;
+
+    let maxAnnSeq = state.nextAnnSeq - 1;
+    state.files = state.files.filter((f) => matched.has(f.id));
+    state.files.forEach((f) => {
+      const q = matched.get(f.id);
+      const list = Array.isArray(q.annotations) ? q.annotations : [];
+      f.annotations = list.map((a) => {
+        const idNum = Number(a.id) || ++maxAnnSeq;
+        if (idNum > maxAnnSeq) maxAnnSeq = idNum;
+        const classId = (a.classId && getClassById(a.classId)) ? a.classId : state.classes[0].id;
+        return {
+          id: idNum,
+          x: Number(a.x) || 0,
+          y: Number(a.y) || 0,
+          classId,
+          color: getClassById(classId)?.color || a.color || '#ff00ff'
+        };
+      });
+      f.selectedId = null;
+    });
+    state.nextAnnSeq = maxAnnSeq + 1;
+
+    const activeByName = state.files.find((f) => f.originalName === quick.activeFileName);
+    if (activeByName) state.activeFileId = activeByName.id;
+    else if (!state.files.some((f) => f.id === state.activeFileId)) state.activeFileId = state.files[0].id;
+
+    savePrefs();
+    return true;
   }
 
   // =========================================================================
@@ -521,18 +687,84 @@
     scheduleSessionSave();
   }
 
+  function rememberDeletedClass(cls, index) {
+    if (!cls) return;
+    state.deletedClasses.set(cls.id, {
+      id: cls.id,
+      color: cls.color,
+      name: cls.name,
+      visible: cls.visible !== false,
+      index: Math.max(0, index | 0)
+    });
+  }
+
+  // After Undo/Redo, markers may reference a class that was deleted/reset meanwhile.
+  // Re-register the original class definition so counts, stats, CSV and JPEG stay consistent.
+  // Returns true when the class list changed (or markers had to be re-assigned).
+  function reconcileMissingClasses(file) {
+    if (!file) return false;
+    const missing = new Map();
+    file.annotations.forEach((a) => {
+      if (!getClassById(a.classId) && !missing.has(a.classId)) missing.set(a.classId, a.color);
+    });
+    if (missing.size === 0) return false;
+
+    let changed = false;
+    let remapped = 0;
+    missing.forEach((fallbackColor, classId) => {
+      if (state.classes.length < MAX_CLASSES) {
+        const def = state.deletedClasses.get(classId) || {
+          id: classId,
+          color: /^#[0-9a-f]{6}$/i.test(fallbackColor || '') ? fallbackColor.toLowerCase() : '#ff00ff',
+          name: `復元クラス ${state.classes.length + 1}`,
+          visible: true,
+          index: state.classes.length
+        };
+        const at = Math.min(def.index, state.classes.length);
+        state.classes.splice(at, 0, { id: def.id, color: def.color, name: def.name, visible: def.visible !== false });
+        const m = /^cls_(\d+)$/.exec(def.id);
+        if (m) state.nextClassSeq = Math.max(state.nextClassSeq, parseInt(m[1], 10) + 1);
+        changed = true;
+      } else {
+        // Class list is full: fold orphan markers into the first class instead of dropping them.
+        const fb = state.classes[0];
+        file.annotations.forEach((a) => {
+          if (a.classId === classId) {
+            a.classId = fb.id;
+            a.color = fb.color;
+          }
+        });
+        remapped++;
+        changed = true;
+      }
+    });
+    if (changed) savePrefs();
+    if (remapped > 0) {
+      notify('クラス数が上限のため、復元したマーカーの一部を先頭クラスに割り当てました', 'warn', 3600);
+    } else {
+      notify('削除されていたクラスを復元しました', 'info', 2200);
+    }
+    return changed;
+  }
+
+  function afterHistoryApply(file) {
+    if (file.selectedId != null && !file.annotations.some((a) => a.id === file.selectedId)) {
+      file.selectedId = null;
+    }
+    const classesChanged = reconcileMissingClasses(file);
+    updateHistoryButtons();
+    if (classesChanged) updateAllUI();
+    else updateDynamicCountsUI();
+    scheduleRender();
+    scheduleSessionSave();
+  }
+
   function undo() {
     const file = getActiveFile();
     if (!file || file.history.undo.length === 0) return;
     file.history.redo.push(cloneAnnotations(file.annotations));
     file.annotations = file.history.undo.pop();
-    if (file.selectedId != null && !file.annotations.some((a) => a.id === file.selectedId)) {
-      file.selectedId = null;
-    }
-    updateHistoryButtons();
-    updateDynamicCountsUI();
-    scheduleRender();
-    scheduleSessionSave();
+    afterHistoryApply(file);
   }
 
   function redo() {
@@ -540,13 +772,7 @@
     if (!file || file.history.redo.length === 0) return;
     file.history.undo.push(cloneAnnotations(file.annotations));
     file.annotations = file.history.redo.pop();
-    if (file.selectedId != null && !file.annotations.some((a) => a.id === file.selectedId)) {
-      file.selectedId = null;
-    }
-    updateHistoryButtons();
-    updateDynamicCountsUI();
-    scheduleRender();
-    scheduleSessionSave();
+    afterHistoryApply(file);
   }
 
   function updateHistoryButtons() {
@@ -579,18 +805,25 @@
     if (ifds.length === 1) return ifds[0];
     let best = null;
     let bestArea = -1;
+    let bestAny = null;
+    let bestAnyArea = -1;
     for (const ifd of ifds) {
       const subfileType = ifd.t254 ? ifd.t254[0] : 0;
       const isReduced = (subfileType & 1) !== 0;
       const w = ifd.t256 ? ifd.t256[0] : 0;
       const h = ifd.t257 ? ifd.t257[0] : 0;
-      const area = w * h;
+      const area = (Number(w) || 0) * (Number(h) || 0);
+      if (area > bestAnyArea) {
+        bestAny = ifd;
+        bestAnyArea = area;
+      }
       if (!isReduced && area > bestArea) {
         best = ifd;
         bestArea = area;
       }
     }
-    return best || ifds[0];
+    // Prefer full-resolution frames; if every IFD is flagged "reduced", still take the largest one.
+    return best || bestAny || ifds[0];
   }
 
   function decodeHighBitDepthGrayscaleToRGBA8(tiff) {
@@ -705,19 +938,7 @@
           ? (byteOffset) => dv.getInt32(byteOffset, isLE)
           : (byteOffset) => dv.getUint32(byteOffset, isLE);
 
-      let minVal = Infinity;
-      let maxVal = -Infinity;
-      let validCount = 0;
-
-      for (let i = 0; i < pixelCount; i++) {
-        const v = readSample(i * 4);
-        if (!Number.isFinite(v)) continue;
-        if (v < minVal) minVal = v;
-        if (v > maxVal) maxVal = v;
-        validCount++;
-      }
-
-      if (validCount === 0 || maxVal <= minVal) {
+      const fillFlat = () => {
         const flat = invert ? 255 : 0;
         for (let p = 0; p < rgba.length; p += 4) {
           rgba[p] = flat;
@@ -726,45 +947,34 @@
           rgba[p + 3] = 255;
         }
         return rgba;
-      }
+      };
 
-      const BINS = 4096;
-      const hist = new Uint32Array(BINS);
-      const span = maxVal - minVal;
-      const binScale = (BINS - 1) / span;
-      for (let i = 0; i < pixelCount; i++) {
+      // Pass 1: strided sample of FINITE values only (NaN / ±Infinity ignored) -> exact quantiles by sorting.
+      // Quantile clipping keeps a few extreme outliers (e.g. 1e20) from crushing the whole image to black.
+      const MAX_SAMPLES = 262144;
+      const stride = Math.max(1, Math.floor(pixelCount / MAX_SAMPLES));
+      const sampleBuf = new Float64Array(Math.ceil(pixelCount / stride));
+      let n = 0;
+      for (let i = 0; i < pixelCount; i += stride) {
         const v = readSample(i * 4);
-        if (!Number.isFinite(v)) continue;
-        const bin = clamp(Math.floor((v - minVal) * binScale), 0, BINS - 1);
-        hist[bin]++;
+        if (Number.isFinite(v)) sampleBuf[n++] = v;
       }
+      if (n === 0) return fillFlat();
 
-      const lowTarget = Math.floor(validCount * 0.005);
-      const highTarget = Math.ceil(validCount * 0.995);
-      let acc = 0;
-      let lowBin = 0;
-      let highBin = BINS - 1;
-      let foundLow = false;
-      for (let b = 0; b < BINS; b++) {
-        acc += hist[b];
-        if (!foundLow && acc > lowTarget) {
-          lowBin = b;
-          foundLow = true;
-        }
-        if (acc >= highTarget) {
-          highBin = b;
-          break;
-        }
+      const sorted = sampleBuf.subarray(0, n).sort();
+      const quantile = (pr) => sorted[Math.min(n - 1, Math.max(0, Math.floor(pr * (n - 1))))];
+      let low = 0;
+      let high = 0;
+      const ranges = [[0.005, 0.995], [0.0005, 0.9995], [0, 0.9999], [0, 1]];
+      for (const [pl, ph] of ranges) {
+        low = quantile(pl);
+        high = quantile(ph);
+        if (high > low) break;
       }
+      if (!(high > low)) return fillFlat();
 
-      let low = minVal + (lowBin / (BINS - 1)) * span;
-      let high = minVal + (highBin / (BINS - 1)) * span;
-      if (high <= low) {
-        low = minVal;
-        high = maxVal;
-      }
+      // Pass 2: map every pixel with the robust range (non-finite -> black).
       const scale = 255 / (high - low);
-
       for (let i = 0, p = 0; i < pixelCount; i++, p += 4) {
         const v = readSample(i * 4);
         let mapped = Number.isFinite(v) ? Math.round(clamp((v - low) * scale, 0, 255)) : 0;
@@ -781,25 +991,118 @@
     return null;
   }
 
+  // 16-bit interleaved RGB (spp 3): one shared 0.5%-99.5% percentile stretch over all channels
+  // (keeps colour balance, and keeps low-dynamic-range data from rendering almost black).
+  function decodeHighBitDepthRgbToRGBA8(tiff) {
+    const bpsArr = tiff.t258;
+    const bps = Array.isArray(bpsArr) ? bpsArr[0] : (bpsArr || 8);
+    const spp = tiff.t277 ? tiff.t277[0] : 1;
+    const photometric = tiff.t262 ? tiff.t262[0] : 1;
+    const sampleFormat = tiff.t339 ? tiff.t339[0] : 1;
+    const planar = tiff.t284 ? tiff.t284[0] : 1;
+    if (spp !== 3 || bps !== 16 || photometric !== 2 || planar !== 1) return null;
+    if (sampleFormat !== 1) return null;
+
+    const pixelCount = tiff.width * tiff.height;
+    const data = tiff.data;
+    if (!data || data.byteLength < pixelCount * 6) return null;
+
+    const isLE = tiff.isLE !== false;
+    const dv = new DataView(data.buffer, data.byteOffset, data.byteLength);
+    const sampleCount = pixelCount * 3;
+    const hist = new Uint32Array(65536);
+    for (let i = 0; i < sampleCount; i++) hist[dv.getUint16(i * 2, isLE)]++;
+
+    const lowTarget = Math.floor(sampleCount * 0.005);
+    const highTarget = Math.ceil(sampleCount * 0.995);
+    let acc = 0;
+    let low = 0;
+    let high = 65535;
+    let minIdx = -1;
+    let maxIdx = 0;
+    let foundLow = false;
+    let foundHigh = false;
+    for (let v = 0; v < 65536; v++) {
+      const c = hist[v];
+      if (c === 0) continue;
+      if (minIdx === -1) minIdx = v;
+      maxIdx = v;
+      acc += c;
+      if (!foundLow && acc > lowTarget) { low = v; foundLow = true; }
+      if (!foundHigh && acc >= highTarget) { high = v; foundHigh = true; }
+    }
+    if (high <= low) {
+      low = minIdx >= 0 ? minIdx : 0;
+      high = maxIdx;
+    }
+
+    const lut = new Uint8Array(65536);
+    const range = high - low;
+    if (range <= 0) {
+      lut.fill(0);
+    } else {
+      const scale = 255 / range;
+      for (let v = 0; v < 65536; v++) {
+        lut[v] = v <= low ? 0 : (v >= high ? 255 : Math.round((v - low) * scale));
+      }
+    }
+
+    const rgba = new Uint8ClampedArray(pixelCount * 4);
+    for (let i = 0, p = 0, o = 0; i < pixelCount; i++, p += 4, o += 6) {
+      rgba[p] = lut[dv.getUint16(o, isLE)];
+      rgba[p + 1] = lut[dv.getUint16(o + 2, isLE)];
+      rgba[p + 2] = lut[dv.getUint16(o + 4, isLE)];
+      rgba[p + 3] = 255;
+    }
+    return rgba;
+  }
+
+  function isPositiveInt(n) {
+    return typeof n === 'number' && Number.isFinite(n) && Number.isInteger(n) && n > 0;
+  }
+
   function decodeTiffToCanvas(buffer) {
     if (typeof UTIF === 'undefined') {
       throw new Error('UTIF ライブラリが読み込まれていません。');
     }
-    const ifds = UTIF.decode(buffer);
-    if (!ifds || ifds.length === 0) {
-      throw new Error('TIFF 画像データが見つかりません。');
+
+    let tiff = null;
+    let rgba = null;
+    try {
+      const ifds = UTIF.decode(buffer);
+      if (!ifds || ifds.length === 0) throw new Error(TIFF_DECODE_ERROR);
+      tiff = selectPrimaryTiffIfd(ifds);
+      if (!tiff) throw new Error(TIFF_DECODE_ERROR);
+      UTIF.decodeImage(buffer, tiff);
+      if (!isPositiveInt(tiff.width) || !isPositiveInt(tiff.height) || tiff.width > 32767 || tiff.height > 32767) {
+        throw new Error(TIFF_DECODE_ERROR);
+      }
+      rgba = decodeHighBitDepthGrayscaleToRGBA8(tiff)
+        || decodeHighBitDepthRgbToRGBA8(tiff)
+        || UTIF.toRGBA8(tiff);
+    } catch (_) {
+      // Raw decoder TypeErrors etc. are mapped to one readable message (no noisy stack in the console).
+      throw new Error(TIFF_DECODE_ERROR);
     }
-    const tiff = selectPrimaryTiffIfd(ifds);
-    UTIF.decodeImage(buffer, tiff);
-    const rgba = decodeHighBitDepthGrayscaleToRGBA8(tiff) || UTIF.toRGBA8(tiff);
-    const offscreen = document.createElement('canvas');
-    offscreen.width = tiff.width;
-    offscreen.height = tiff.height;
-    const offCtx = offscreen.getContext('2d');
-    const imgData = offCtx.createImageData(tiff.width, tiff.height);
-    imgData.data.set(rgba);
-    offCtx.putImageData(imgData, 0, 0);
-    return { bitmap: offscreen, width: tiff.width, height: tiff.height };
+
+    const width = tiff.width;
+    const height = tiff.height;
+    if (!rgba || typeof rgba.length !== 'number' || rgba.length < width * height * 4) {
+      throw new Error(TIFF_DECODE_ERROR);
+    }
+
+    try {
+      const offscreen = document.createElement('canvas');
+      offscreen.width = width;
+      offscreen.height = height;
+      const offCtx = offscreen.getContext('2d');
+      const imgData = offCtx.createImageData(width, height);
+      imgData.data.set(rgba.length === width * height * 4 ? rgba : rgba.subarray(0, width * height * 4));
+      offCtx.putImageData(imgData, 0, 0);
+      return { bitmap: offscreen, width, height };
+    } catch (_) {
+      throw new Error(TIFF_DECODE_ERROR);
+    }
   }
 
   async function decodeStandardImage(blob, fileName = '') {
@@ -837,6 +1140,13 @@
       return decodeTiffToCanvas(buffer);
     }
     return decodeStandardImage(blob, fileName);
+  }
+
+  function reportBitmapError(file, err) {
+    if (!file || bitmapErrorNotified.has(file.id)) return;
+    bitmapErrorNotified.add(file.id);
+    console.warn('[TIFF Annotator] 画像のデコードに失敗しました:', file.originalName, err && err.message);
+    notify(`「${file.originalName}」を表示できません: ${(err && err.message) || '画像のデコードに失敗しました'}`, 'error', 4200);
   }
 
   async function ensureFileBitmap(file) {
@@ -915,7 +1225,7 @@
         if (!firstAddedId) firstAddedId = record.id;
         addedCount++;
       } catch (err) {
-        console.error(err);
+        console.warn('[TIFF Annotator] 読み込み失敗:', file.name, err && err.message);
         notify(err.message || `読み込み失敗: ${file.name}`, 'error');
       }
     }
@@ -926,7 +1236,7 @@
       } else {
         updateAllUI();
       }
-      scheduleSessionSave();
+      saveSessionImmediately();
       notify(
         addedCount === 1
           ? `「${state.files.find((f) => f.id === firstAddedId).originalName}」を読み込みました`
@@ -948,9 +1258,13 @@
     interaction.hoveredMarkerId = null;
     interaction.cursorImagePos = null;
 
-    await ensureFileBitmap(target);
-    if (!target.view.initialized) {
-      fitView(target);
+    try {
+      await ensureFileBitmap(target);
+      if (!target.view.initialized) {
+        fitView(target);
+      }
+    } catch (err) {
+      reportBitmapError(target, err);
     }
 
     updateAllUI();
@@ -973,13 +1287,13 @@
       ensureFileBitmap(nextFile).then(() => {
         if (!nextFile.view.initialized) fitView(nextFile);
         scheduleRender();
-      });
+      }).catch((err) => reportBitmapError(nextFile, err));
     }
 
     interaction.hoveredMarkerId = null;
     updateAllUI();
     scheduleRender();
-    scheduleSessionSave();
+    saveSessionImmediately();
   }
 
   function clearAllFiles() {
@@ -991,7 +1305,8 @@
     interaction.cursorImagePos = null;
     updateAllUI();
     scheduleRender();
-    scheduleSessionSave();
+    removeQuickState();
+    saveSessionImmediately();
     notify('すべての画像をクリアしました');
   }
 
@@ -1118,7 +1433,7 @@
 
     const bitmap = bitmapCache.get(file.id);
     if (!bitmap) {
-      ensureFileBitmap(file).then(() => scheduleRender());
+      ensureFileBitmap(file).then(() => scheduleRender()).catch((err) => reportBitmapError(file, err));
       return;
     }
 
@@ -1157,7 +1472,13 @@
       selectedId: file.selectedId,
       hoveredId: interaction.hoveredMarkerId,
       deleteHighlight: interaction.shiftPressed,
-      invScale: 1 / scale
+      invScale: 1 / scale,
+      view: {
+        left: -panX / scale,
+        top: -panY / scale,
+        right: (viewport.width - panX) / scale,
+        bottom: (viewport.height - panY) / scale
+      }
     });
     ctx.restore();
 
@@ -1167,11 +1488,24 @@
   function drawAnnotations(targetCtx, list, opts = {}) {
     if (!list || list.length === 0) return;
 
+    // Resolve class lookups once per draw (O(1) per marker even with 500+ markers)
+    const classMap = new Map();
+    state.classes.forEach((c) => classMap.set(c.id, c));
+    const isVisible = (ann) => {
+      const c = classMap.get(ann.classId);
+      return c ? c.visible !== false : true;
+    };
+    const colorOf = (ann) => {
+      const c = classMap.get(ann.classId);
+      return c ? c.color : (ann.color || '#ff00ff');
+    };
+
+    // The label (total count) is drawn next to the LAST visible marker of each class.
     const counters = Object.create(null);
     const lastIndices = Object.create(null);
     for (let i = 0; i < list.length; i++) {
       const ann = list[i];
-      if (!isMarkerVisible(ann)) continue;
+      if (!isVisible(ann)) continue;
       counters[ann.classId] = (counters[ann.classId] || 0) + 1;
       lastIndices[ann.classId] = i;
     }
@@ -1182,10 +1516,23 @@
     const alpha = clamp(state.opacity / 100, 0.1, 1);
     const invScale = opts.invScale || 1;
 
+    // Viewport culling (image coordinates): skip markers that cannot touch the visible area.
+    const view = opts.view || null;
+    const cullMargin = r + lw + ts * 5 + 12 * invScale;
+    const minX = view ? view.left - cullMargin : -Infinity;
+    const maxX = view ? view.right + cullMargin : Infinity;
+    const minY = view ? view.top - cullMargin : -Infinity;
+    const maxY = view ? view.bottom + cullMargin : Infinity;
+
+    targetCtx.save();
+    targetCtx.globalAlpha = alpha;
+    targetCtx.lineWidth = lw;
+
     for (let i = 0; i < list.length; i++) {
       const ann = list[i];
-      if (!isMarkerVisible(ann)) continue;
-      const color = resolveMarkerColor(ann);
+      if (ann.x < minX || ann.x > maxX || ann.y < minY || ann.y > maxY) continue;
+      if (!isVisible(ann)) continue;
+      const color = colorOf(ann);
       const isSelected = opts.selectedId != null && ann.id === opts.selectedId;
       const isHovered = opts.hoveredId != null && ann.id === opts.hoveredId;
 
@@ -1204,16 +1551,14 @@
         targetCtx.restore();
       }
 
-      targetCtx.save();
-      targetCtx.globalAlpha = alpha;
       targetCtx.beginPath();
       targetCtx.arc(ann.x, ann.y, r, 0, Math.PI * 2);
-      targetCtx.lineWidth = lw;
       targetCtx.strokeStyle = color;
       targetCtx.stroke();
 
       if (state.showLabels && i === lastIndices[ann.classId]) {
         const num = String(counters[ann.classId]);
+        targetCtx.save();
         targetCtx.font = `700 ${ts}px Inter, Arial, sans-serif`;
         targetCtx.textAlign = 'left';
         targetCtx.textBaseline = 'middle';
@@ -1223,9 +1568,11 @@
         targetCtx.strokeText(num, ann.x + r + 5, ann.y);
         targetCtx.fillStyle = color;
         targetCtx.fillText(num, ann.x + r + 5, ann.y);
+        targetCtx.restore();
       }
-      targetCtx.restore();
     }
+
+    targetCtx.restore();
   }
 
   // =========================================================================
@@ -1698,6 +2045,7 @@
       if (!ok) return;
     }
 
+    rememberDeletedClass(cls, state.classes.findIndex((c) => c.id === classId));
     state.classes = state.classes.filter((c) => c.id !== classId);
     if (state.expandedPresetClassId === classId) {
       state.expandedPresetClassId = null;
@@ -1746,10 +2094,16 @@
       });
     }
 
+    // Keep removed custom class definitions so Undo can bring their markers (and the class) back.
+    state.classes.forEach((c, idx) => {
+      if (!defaultIds.has(c.id)) rememberDeletedClass(c, idx);
+    });
+
     state.classes = DEFAULT_CLASSES.map((c) => ({ ...c }));
     state.activeClassId = state.classes[0].id;
     state.expandedPresetClassId = null;
-    state.nextClassSeq = 6;
+    // Never reuse class ids within a session (a reused id would collide with restored markers on Undo).
+    state.nextClassSeq = Math.max(state.nextClassSeq, 6);
 
     // Sync marker fallback colors with reset defaults
     state.files.forEach((f) => {
@@ -1938,6 +2292,40 @@
     setTimeout(() => URL.revokeObjectURL(url), 1500);
   }
 
+  function layoutSummaryFooter(items, maxWidth, baseFontSize) {
+    const measureCanvas = document.createElement('canvas');
+    const mctx = measureCanvas.getContext('2d');
+    let fontSize = baseFontSize;
+    const applyFont = () => { mctx.font = `700 ${fontSize}px Inter, Arial, sans-serif`; };
+    const widest = () => items.reduce((m, it) => Math.max(m, mctx.measureText(it.text).width), 0);
+    applyFont();
+    while (widest() > maxWidth && fontSize > 9) {
+      fontSize -= 1;
+      applyFont();
+    }
+
+    const gap = mctx.measureText('   ').width;
+    const lines = [[]];
+    let x = 0;
+    items.forEach((it) => {
+      const w = mctx.measureText(it.text).width;
+      if (x > 0 && x + w > maxWidth) {
+        lines.push([]);
+        x = 0;
+      }
+      lines[lines.length - 1].push({ text: it.text, color: it.color, x });
+      x += w + gap;
+    });
+
+    measureCanvas.width = 0;
+    measureCanvas.height = 0;
+    const lineHeight = Math.round(fontSize * 1.6);
+    const padTop = Math.round(fontSize * 0.45);
+    // One line at the default 16px font gives 40px (= textSize * 2.5), identical to the previous layout.
+    const height = lines.length * lineHeight + Math.round(fontSize * 0.9);
+    return { fontSize, lines, lineHeight, padTop, height };
+  }
+
   async function exportSingleFileJpeg(file) {
     const bitmap = await ensureFileBitmap(file);
     if (!bitmap) return;
@@ -1952,9 +2340,21 @@
 
     const expCanvas = document.createElement('canvas');
     expCanvas.width = file.width;
-    const footerPadding = Math.round(state.textSize * 2.5);
     const includeFooter = state.exportWithSummary && activeClasses.length > 0;
-    expCanvas.height = file.height + (includeFooter ? footerPadding : 0);
+
+    // Summary bar layout: wrap onto several lines (and shrink the font if one entry is too wide)
+    // so nothing is clipped at the right edge, even for 512px-wide images.
+    let footer = null;
+    if (includeFooter) {
+      const items = activeClasses.map((cls) => {
+        const count = counts[cls.id];
+        const percent = Math.round((count / total) * 100);
+        return { color: cls.color, text: `${cls.name}: ${count} (${percent}%)` };
+      });
+      footer = layoutSummaryFooter(items, Math.max(40, expCanvas.width - 40), state.textSize);
+    }
+    const footerHeight = footer ? footer.height : 0;
+    expCanvas.height = file.height + footerHeight;
 
     const expCtx = expCanvas.getContext('2d');
     expCtx.fillStyle = '#ffffff';
@@ -1963,23 +2363,18 @@
 
     drawAnnotations(expCtx, visibleAnns, { invScale: 1 });
 
-    if (includeFooter) {
+    if (footer) {
       expCtx.fillStyle = '#111114';
-      expCtx.fillRect(0, file.height, expCanvas.width, footerPadding);
-
-      let summaryX = 20;
-      const summaryY = file.height + footerPadding / 2;
+      expCtx.fillRect(0, file.height, expCanvas.width, footerHeight);
       expCtx.textAlign = 'left';
       expCtx.textBaseline = 'middle';
-      expCtx.font = `700 ${state.textSize}px Inter, Arial, sans-serif`;
-
-      activeClasses.forEach((cls) => {
-        const count = counts[cls.id];
-        const percent = Math.round((count / total) * 100);
-        expCtx.fillStyle = cls.color;
-        const text = `${cls.name}: ${count} (${percent}%)`;
-        expCtx.fillText(text, summaryX, summaryY);
-        summaryX += expCtx.measureText(`${text}   `).width;
+      expCtx.font = `700 ${footer.fontSize}px Inter, Arial, sans-serif`;
+      footer.lines.forEach((line, li) => {
+        const y = file.height + footer.padTop + li * footer.lineHeight + footer.lineHeight / 2;
+        line.forEach((entry) => {
+          expCtx.fillStyle = entry.color;
+          expCtx.fillText(entry.text, 20 + entry.x, y);
+        });
       });
     }
 
@@ -2113,6 +2508,13 @@
     const file = getActiveFile();
     if (!file) return;
 
+    // Another gesture (left marker drag / right pan / space pan) is already in progress:
+    // ignore the extra press so the two states can never conflict.
+    if (interaction.isDraggingMarker || interaction.rightDown || interaction.isPanning) {
+      e.preventDefault();
+      return;
+    }
+
     // Middle-click OR Space+Left => Pan
     if (e.button === 1 || (e.button === 0 && interaction.spacePressed)) {
       e.preventDefault();
@@ -2186,6 +2588,7 @@
           color: activeCls.color
         };
         file.annotations.push(newMarker);
+        queueQuickStateSave();
         file.selectedId = newMarker.id;
         interaction.isDraggingMarker = true;
         interaction.dragPointerId = e.pointerId;
@@ -2259,6 +2662,13 @@
 
   function handlePointerEnd(e) {
     const file = getActiveFile();
+
+    // A stray button release while another button remains held must not end the active gesture,
+    // but once all buttons are released (e.buttons === 0), always settle the active state.
+    if (e.type === 'pointerup' && e.buttons !== 0) {
+      if (interaction.rightDown && e.button !== 2) return;
+      if (interaction.isDraggingMarker && e.button !== 0) return;
+    }
 
     if (interaction.rightDown) {
       const wasClick = !interaction.rightMoved;
@@ -2446,6 +2856,15 @@
     interaction.shiftPressed = false;
     interaction.isPanning = false;
     interaction.rightDown = false;
+    interaction.rightMoved = false;
+    if (interaction.isDraggingMarker) {
+      // Commit a drag that lost its pointerup so history/persistence stay consistent
+      const f = getActiveFile();
+      if (f && interaction.dragDirty && interaction.dragSnapshot) pushHistory(f, interaction.dragSnapshot);
+      interaction.draggedMarker = null;
+      interaction.dragSnapshot = null;
+      interaction.dragDirty = false;
+    }
     interaction.isDraggingMarker = false;
     updateCursor();
   });
@@ -2474,7 +2893,6 @@
     state.radius = clamp(v, 2, 100);
     savePrefs();
     scheduleRender();
-    scheduleSessionSave();
   });
 
   dom.thicknessInput.addEventListener('input', () => {
@@ -2483,7 +2901,6 @@
     state.thickness = clamp(v, 1, 20);
     savePrefs();
     scheduleRender();
-    scheduleSessionSave();
   });
 
   dom.opacityInput.addEventListener('input', () => {
@@ -2492,14 +2909,12 @@
     state.opacity = clamp(v, 10, 100);
     savePrefs();
     scheduleRender();
-    scheduleSessionSave();
   });
 
   dom.optShowLabels.addEventListener('change', () => {
     state.showLabels = dom.optShowLabels.checked;
     savePrefs();
     scheduleRender();
-    scheduleSessionSave();
   });
 
   dom.jpegQualityInput.addEventListener('input', () => {
@@ -2507,13 +2922,23 @@
     if (!Number.isFinite(v)) return;
     state.jpegQuality = clamp(v, 50, 100);
     savePrefs();
-    scheduleSessionSave();
   });
 
   dom.optSummary.addEventListener('change', () => {
     state.exportWithSummary = dom.optSummary.checked;
     savePrefs();
-    scheduleSessionSave();
+  });
+
+  // Show the clamped value in the field after an out-of-range / empty entry.
+  [
+    [dom.radiusInput, () => state.radius],
+    [dom.thicknessInput, () => state.thickness],
+    [dom.opacityInput, () => state.opacity],
+    [dom.jpegQualityInput, () => state.jpegQuality]
+  ].forEach(([input, getValue]) => {
+    const sync = () => { input.value = String(getValue()); };
+    input.addEventListener('change', sync);
+    input.addEventListener('blur', sync);
   });
 
   // Floating Settings Popover quick actions
@@ -2602,16 +3027,34 @@
   // =========================================================================
   // Boot Initialization
   // =========================================================================
+  function collapseRightDrawer() {
+    if (!dom.rightDrawer) return;
+    dom.rightDrawer.classList.add('collapsed');
+    dom.rightDrawer.setAttribute('inert', '');
+    dom.rightDrawer.inert = true;
+    const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
+    if (btn) {
+      btn.classList.remove('active');
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  }
+
   function initRightDrawerDefaultState() {
     if (!dom.rightDrawer) return;
-    if (window.innerWidth <= 1024) {
-      dom.rightDrawer.classList.add('collapsed');
-      const btn = document.querySelector('[data-t3-drawer-toggle="tiffRightDrawer"]');
-      if (btn) {
-        btn.classList.remove('active');
-        btn.setAttribute('aria-expanded', 'false');
-      }
+    if (window.innerWidth <= 1024) collapseRightDrawer();
+
+    // Desktop -> mobile resize: fold the drawer instead of leaving it covering the canvas.
+    if (typeof window.matchMedia === 'function') {
+      const mq = window.matchMedia('(max-width: 960px)');
+      const onChange = (ev) => { if (ev.matches) collapseRightDrawer(); };
+      if (typeof mq.addEventListener === 'function') mq.addEventListener('change', onChange);
+      else if (typeof mq.addListener === 'function') mq.addListener(onChange);
     }
+
+    // The head script froze the drawer transition during boot; release it after first paint.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      document.documentElement.classList.remove('ta-init-drawer-collapsed');
+    }));
   }
 
   async function init() {
@@ -2629,19 +3072,47 @@
     }
     window.addEventListener('resize', resizeCanvas);
     window.addEventListener('pagehide', () => {
-      if (sessionSaveTimer !== null) {
-        clearTimeout(sessionSaveTimer);
-        sessionSaveTimer = null;
-        saveSessionToCache();
+      // Synchronous localStorage snapshot first: an async IndexedDB write may not finish during unload.
+      if (!sessionCleared) {
+        saveQuickStateNow();
+        if (sessionSaveTimer !== null) {
+          clearTimeout(sessionSaveTimer);
+          sessionSaveTimer = null;
+          saveSessionToCache().catch(() => {});
+        }
       }
       if (bitmapCache && typeof bitmapCache.clear === 'function') {
         bitmapCache.clear();
       }
     });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden' && !sessionCleared) saveQuickStateNow();
+    });
+    document.addEventListener('konlab:cachetoggle', (ev) => {
+      if (ev && ev.detail && ev.detail.enabled) {
+        saveSessionImmediately();
+      } else {
+        if (sessionSaveTimer !== null) {
+          clearTimeout(sessionSaveTimer);
+          sessionSaveTimer = null;
+        }
+        removeQuickState();
+      }
+    });
+    document.addEventListener('konlab:cacheclear', () => {
+      sessionCleared = true;
+      quickSaveQueued = false;
+      if (sessionSaveTimer !== null) {
+        clearTimeout(sessionSaveTimer);
+        sessionSaveTimer = null;
+      }
+      removeQuickState();
+    });
 
     resizeCanvas();
     updateAllUI();
 
+    if (!isSessionCacheEnabled()) removeQuickState();
     await restoreSessionFromCache();
   }
 
