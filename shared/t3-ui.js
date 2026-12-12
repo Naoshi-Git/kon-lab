@@ -12,7 +12,7 @@
 (function (global) {
   'use strict';
 
-  const SUITE_VERSION = '2.5.0';
+  const SUITE_VERSION = '2.6.0';
   const COPYRIGHT = '© 2026 Naoshi';
   const THEME_KEY = 'konlab-theme';
   const SIDEBAR_W_KEY = 't3-sidebar-width';
@@ -754,16 +754,24 @@
       resizer.addEventListener('pointercancel', stopDrag);
     });
 
-    // Segmented tab switching inside drawers
+    // Panel & segmented tab switching inside drawers or scoped panels (.t3-panel-tab / .t3-seg-btn)
     document.querySelectorAll('[data-t3-tabs]').forEach((tabBar) => {
-      const container = tabBar.closest('.t3-right-drawer') || document;
-      tabBar.querySelectorAll('[data-tab-target]').forEach((btn) => {
+      const container = tabBar.closest('.t3-right-drawer, [data-t3-tab-scope]') || document;
+      const tabSelector = '.t3-panel-tab[data-tab-target], .t3-seg-btn[data-tab-target], [data-tab-target]';
+      tabBar.querySelectorAll(tabSelector).forEach((btn) => {
         btn.addEventListener('click', () => {
           const targetId = btn.getAttribute('data-tab-target');
-          tabBar.querySelectorAll('[data-tab-target]').forEach((b) => b.classList.toggle('active', b === btn));
+          tabBar.querySelectorAll(tabSelector).forEach((b) => {
+            const isActive = b === btn;
+            b.classList.toggle('active', isActive);
+            if (b.getAttribute('role') === 'tab' || b.hasAttribute('aria-selected')) {
+              b.setAttribute('aria-selected', String(isActive));
+            }
+          });
           container.querySelectorAll('.t3-tab-pane').forEach((pane) => {
             pane.classList.toggle('active', pane.id === targetId);
           });
+          tabBar.dispatchEvent(new CustomEvent('t3:tabchange', { bubbles: true, detail: { targetId, tab: btn } }));
         });
       });
     });

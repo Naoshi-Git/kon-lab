@@ -1231,6 +1231,14 @@
   color: var(--t3-accent);
   font-family: var(--t3-font-mono);
 }
+.n1-exp-pill.is-a3full {
+  background: rgba(5, 150, 105, 0.12);
+  color: #047857;
+}
+[data-theme="dark"] .n1-exp-pill.is-a3full {
+  background: rgba(52, 211, 153, 0.16);
+  color: #6ee7b7;
+}
 .n1-exp-pill.is-source {
   background: rgba(14, 116, 144, 0.11);
   color: #0e7490;
@@ -1316,6 +1324,10 @@
   background: var(--t3-surface);
   color: var(--t3-accent);
   box-shadow: 0 0 0 1px var(--t3-border);
+}
+.n1-exp-act.is-active {
+  color: var(--t3-accent);
+  background: var(--t3-accent-soft);
 }
 .n1-exp-act.is-danger:hover:not(:disabled) {
   color: var(--t3-danger);

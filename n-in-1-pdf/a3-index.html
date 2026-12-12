@@ -31,14 +31,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.5.0">
-  <link rel="stylesheet" href="styles.css?v=2.5.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.6.0">
+  <link rel="stylesheet" href="styles.css?v=2.6.0">
 
   <!-- pdf.js & pdf-lib (deferred) -->
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="A3拡大・見開きPDF" data-app-version="2.5.0">
+<body data-app-name="A3拡大・見開きPDF" data-app-version="2.6.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -55,7 +55,7 @@
   </div>
 
   <!-- Hidden File Input -->
-  <input type="file" id="file-upload" accept=".pdf,application/pdf" hidden>
+  <input type="file" id="file-upload" accept=".pdf,application/pdf" multiple hidden>
 
   <div class="t3-shell">
     <!-- Hierarchical Resizable Sidebar -->
@@ -79,6 +79,11 @@
         </div>
 
         <div class="t3-topbar-right">
+          <div class="t3-seg n1-preview-cols-seg n1-hide-mobile" id="preview-cols-seg" role="group" aria-label="プレビュー列数">
+            <button type="button" class="t3-seg-btn active" data-preview-cols="1" title="1列表示（縦スクロール）">1列</button>
+            <button type="button" class="t3-seg-btn" data-preview-cols="2" title="2列横並び表示（見開き確認）">2列</button>
+          </div>
+
           <div class="t3-zoom-bar n1-hide-mobile" aria-label="プレビュー倍率">
             <button type="button" id="btn-preview-zoom-out" title="縮小" aria-label="プレビュー縮小">−</button>
             <button type="button" id="preview-zoom-level" class="n1-zoom-reset" title="クリックで100%にリセット">100%</button>
@@ -86,12 +91,12 @@
           </div>
 
           <button type="button" id="btn-open-file" class="t3-btn t3-btn-sm">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/></svg>
-            <span>ファイルを開く</span>
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
+            <span id="btn-open-file-label">PDFを開く</span>
           </button>
 
-          <button type="button" id="btn-clear-all" class="t3-btn t3-btn-sm t3-btn-ghost" disabled title="読み込み済みのPDFとキャッシュをクリア">
-            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg>
+          <button type="button" id="btn-clear-all" class="t3-btn t3-btn-sm n1-clear-btn" disabled title="読み込み済みのPDFとキャッシュをクリア">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
             <span>クリア</span>
           </button>
 
@@ -106,7 +111,7 @@
             <button type="button" class="t3-icon-btn" data-t3-popover-toggle="pdfSettingsPopover" aria-label="A3レイアウト設定を開く" title="A3レイアウト設定">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="21" x2="14" y1="4" y2="4"/><line x1="10" x2="3" y1="4" y2="4"/><line x1="21" x2="12" y1="12" y2="12"/><line x1="8" x2="3" y1="12" y2="12"/><line x1="21" x2="16" y1="20" y2="20"/><line x1="12" x2="3" y1="20" y2="20"/><line x1="14" x2="14" y1="2" y2="6"/><line x1="8" x2="8" y1="10" y2="14"/><line x1="16" x2="16" y1="18" y2="22"/></svg>
             </button>
-            <button type="button" class="t3-icon-btn" data-t3-drawer-toggle="pdfRightDrawer" aria-label="シート一覧・出力サマリーを開く" title="シート一覧・出力サマリー">
+            <button type="button" class="t3-icon-btn active" data-t3-drawer-toggle="pdfRightDrawer" aria-label="エクスプローラー・出力サマリーを開く" title="エクスプローラー・出力サマリー">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M15 3v18"/></svg>
             </button>
           </div>
@@ -132,31 +137,55 @@
           </div>
         </div>
 
-        <!-- Docked Right Side Tab Drawer (collapsed by default) -->
-        <aside id="pdfRightDrawer" class="t3-right-drawer collapsed" aria-label="シート一覧・出力サマリー">
+        <!-- Docked Right Side Explorer Drawer (open by default on desktop) -->
+        <aside id="pdfRightDrawer" class="t3-right-drawer n1-explorer-drawer" aria-label="エクスプローラー・出力サマリー">
           <div class="t3-right-drawer-head">
-            <div class="t3-segmented t3-segmented-block" data-t3-tabs role="tablist">
-              <button type="button" class="t3-seg-btn active" data-tab-target="tabSheetList" role="tab">シート一覧</button>
-              <button type="button" class="t3-seg-btn" data-tab-target="tabExportSummary" role="tab">出力サマリー</button>
+            <div class="t3-panel-tabs" data-t3-tabs role="tablist">
+              <button type="button" class="t3-panel-tab active" data-tab-target="tabExplorer" role="tab" aria-selected="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>
+                <span>エクスプローラー</span>
+              </button>
+              <button type="button" class="t3-panel-tab" data-tab-target="tabExportSummary" role="tab" aria-selected="false">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="13" y2="17"/></svg>
+                <span>出力サマリー</span>
+              </button>
             </div>
             <button type="button" class="t3-icon-btn" data-t3-drawer-close aria-label="パネルを閉じる" title="閉じる">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>
             </button>
           </div>
 
-          <div class="t3-right-drawer-body">
-            <!-- Tab 1: Sheet List -->
-            <div id="tabSheetList" class="t3-tab-pane active" role="tabpanel">
-              <div id="sheet-list" class="n1-sheet-list">
-                <div class="n1-drawer-empty">PDFを読み込むとシート一覧が表示されます</div>
+          <div class="t3-right-drawer-body n1-explorer-body">
+            <!-- Tab 1: Explorer Tree -->
+            <div id="tabExplorer" class="t3-tab-pane active n1-explorer-pane" role="tabpanel">
+              <div class="n1-exp-toolbar">
+                <div class="n1-exp-search-wrap">
+                  <svg class="n1-exp-search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+                  <input type="text" id="explorer-search" class="n1-exp-search-input" placeholder="ファイル・ページを検索..." aria-label="ファイル・ページを検索">
+                  <button type="button" id="btn-explorer-search-clear" class="n1-exp-search-clear hidden" aria-label="検索をクリア" title="検索をクリア">×</button>
+                </div>
+                <div class="n1-exp-toolbar-actions">
+                  <button type="button" id="btn-explorer-add-pdf" class="t3-icon-btn n1-exp-tool-btn" aria-label="PDFを追加" title="PDFを追加">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+                  </button>
+                  <button type="button" id="btn-explorer-toggle-all" class="t3-icon-btn n1-exp-tool-btn" aria-label="すべて展開/折りたたみ" title="すべて展開/折りたたみ">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m7 15 5 5 5-5"/><path d="m7 9 5-5 5 5"/></svg>
+                  </button>
+                </div>
               </div>
 
-              <div id="deleted-pages-group" class="n1-drawer-section hidden">
-                <div class="n1-drawer-section-head">
-                  <span>除外されたページ</span>
-                  <button type="button" id="btn-restore-all" class="t3-btn t3-btn-sm t3-btn-ghost">すべて復元</button>
-                </div>
-                <div id="deleted-pages-list" class="deleted-list"></div>
+              <div id="explorer-hidden-banner" class="n1-exp-hidden-banner hidden">
+                <span id="explorer-hidden-count" class="n1-exp-hidden-text">除外: 0頁</span>
+                <button type="button" id="btn-restore-all" class="n1-exp-restore-all-btn">すべて復元</button>
+              </div>
+
+              <div id="explorer-tree" class="n1-exp-tree" role="tree" aria-label="PDF・シート・ページ構成">
+                <div class="n1-drawer-empty">PDFを読み込むとエクスプローラーに階層表示されます</div>
+              </div>
+
+              <div id="explorer-footer-hint" class="n1-exp-footer hidden">
+                <span>ドラッグまたは ↑↓ で並べ替え</span>
+                <button type="button" id="btn-explorer-clear-all" class="n1-exp-clear-link">すべてクリア</button>
               </div>
             </div>
 
@@ -382,7 +411,9 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=2.5.0"></script>
-  <script defer src="a3-script.js?v=2.5.0"></script>
+  <script defer src="../shared/t3-ui.js?v=2.6.0"></script>
+  <script defer src="explorer-model.js?v=2.6.0"></script>
+  <script defer src="explorer-ui.js?v=2.6.0"></script>
+  <script defer src="a3-script.js?v=2.6.0"></script>
 </body>
 </html>

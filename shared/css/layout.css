@@ -114,6 +114,8 @@
   justify-content: space-between;
   gap: 12px;
   z-index: 30;
+  container-type: inline-size;
+  container-name: t3-topbar;
 }
 
 .t3-topbar-left,
@@ -122,6 +124,29 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+}
+
+.t3-topbar-left {
+  flex: 1 1 auto;
+  overflow: hidden;
+}
+
+.t3-topbar-right {
+  flex: 0 0 auto;
+}
+
+.t3-topbar-left > .t3-icon-btn,
+.t3-topbar-right > .t3-icon-btn,
+.t3-topbar .t3-header-icon-group {
+  flex-shrink: 0;
+}
+
+.t3-topbar-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--t3-border);
+  margin: 0 2px;
+  flex-shrink: 0;
 }
 
 .t3-breadcrumb {
@@ -405,5 +430,51 @@ body.t3-drawer-resizing .t3-floating-popover {
   }
   .t3-right-drawer-resizer {
     display: none;
+  }
+}
+
+/* ==========================================================================
+   Container-Responsive Topbar (adapts to left/right side panel open & resize)
+   ========================================================================== */
+@container t3-topbar (max-width: 640px) {
+  .t3-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+  .t3-topbar-left,
+  .t3-topbar-right {
+    gap: 6px;
+  }
+  .t3-breadcrumb a,
+  .t3-breadcrumb-sep {
+    display: none;
+  }
+  .t3-topbar-left .t3-badge,
+  .t3-topbar-hide-md {
+    display: none;
+  }
+}
+
+@container t3-topbar (max-width: 480px) {
+  .t3-topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+  .t3-topbar-right {
+    gap: 4px;
+  }
+  .t3-breadcrumb-current {
+    font-size: 13px;
+  }
+  .t3-topbar-hide-sm,
+  .t3-topbar-btn-label,
+  .t3-topbar-sep {
+    display: none;
+  }
+  .t3-topbar .t3-btn:has(.t3-topbar-btn-label) {
+    padding: 0 8px;
+  }
+  .t3-topbar .t3-select {
+    max-width: 120px;
   }
 }

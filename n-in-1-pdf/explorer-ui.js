@@ -20,6 +20,7 @@
     up: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m18 15-6-6-6 6"/></svg>',
     down: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
     plusBlank: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="16" height="18" x="4" y="3" rx="2" stroke-dasharray="3 2"/><path d="M12 9v6"/><path d="M9 12h6"/></svg>',
+    expandA3: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>',
     trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>'
   };
 
@@ -167,6 +168,7 @@
       documents,
       computedByDocId,
       slotsPerSheet = 4,
+      a3Mode = false,
       searchQuery,
       selectedKey,
       formatBytes,
@@ -178,7 +180,7 @@
       return;
     }
 
-    const isFlat1Up = Math.max(1, parseInt(slotsPerSheet, 10) || 1) === 1;
+    const isFlat1Up = !a3Mode && Math.max(1, parseInt(slotsPerSheet, 10) || 1) === 1;
     const q = String(searchQuery || '').trim().toLowerCase();
     const frag = document.createDocumentFragment();
     let matchedAny = false;
@@ -244,6 +246,13 @@
         pills.push(p);
       }
 
+      if (a3Mode && it.type === 'page' && it.isA3Full && !entry.isHidden && !entry.isRangeExcluded) {
+        const p = document.createElement('span');
+        p.className = 'n1-exp-pill is-a3full';
+        p.textContent = 'A3全画面';
+        pills.push(p);
+      }
+
       if (entry.isForeign && it.sourceDocName) {
         const srcPill = document.createElement('span');
         srcPill.className = 'n1-exp-pill is-source';
@@ -264,6 +273,16 @@
       );
 
       if (it.type === 'page') {
+        if (a3Mode && typeof callbacks.onToggleA3Full === 'function') {
+          itemActions.appendChild(
+            createActionButton(
+              ICONS.expandA3,
+              it.isA3Full ? 'A4 (2面) に戻す' : 'A3全画面に切替',
+              it.isA3Full ? 'is-active' : '',
+              () => callbacks.onToggleA3Full(doc, it.uid)
+            )
+          );
+        }
         itemActions.appendChild(
           createActionButton(ICONS.duplicate, 'このページを複製', '', () => callbacks.onDuplicateItem(doc, it.uid))
         );
@@ -507,20 +526,22 @@
             createActionButton(ICONS.down, 'シートを下に移動', '', () => callbacks.onMoveSheet(doc, sIdx, sIdx + 1, 'after'), sIdx === totalSheetsInDoc - 1)
           );
 
-          const sheetOrderPill = origNo !== sIdx + 1
-            ? (() => {
-                const pill = document.createElement('span');
-                pill.className = 'n1-exp-pill is-order';
-                pill.textContent = `#${sIdx + 1}`;
-                pill.title = `出力順 #${sIdx + 1}`;
-                return pill;
-              })()
-            : null;
-          if (sheetOrderPill) {
-            sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetOrderPill, sheetMeta, sheetActions);
-          } else {
-            sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, sheetMeta, sheetActions);
+          const sheetPills = [];
+          if (a3Mode && sheet.isA3FullSheet) {
+            const a3Pill = document.createElement('span');
+            a3Pill.className = 'n1-exp-pill is-a3full';
+            a3Pill.textContent = 'A3';
+            a3Pill.title = 'A3全画面 (1面)';
+            sheetPills.push(a3Pill);
           }
+          if (origNo !== sIdx + 1) {
+            const pill = document.createElement('span');
+            pill.className = 'n1-exp-pill is-order';
+            pill.textContent = `#${sIdx + 1}`;
+            pill.title = `出力順 #${sIdx + 1}`;
+            sheetPills.push(pill);
+          }
+          sheetRow.append(sheetChevron, sheetGrip, sheetIcon, sheetLabel, ...sheetPills, sheetMeta, sheetActions);
           sheetRow.addEventListener('click', () => {
             callbacks.onSelect(`sheet:${doc.id}:${sIdx}`, `#sheet-${doc.id}-${sIdx}`);
           });
