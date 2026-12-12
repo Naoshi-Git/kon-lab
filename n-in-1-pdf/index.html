@@ -27,19 +27,29 @@
     })();
   </script>
 
+  <script>
+    try {
+      const width = parseInt(localStorage.getItem('t3-sidebar-width'), 10);
+      if (width >= 192 && width <= 400) {
+        document.documentElement.style.setProperty('--t3-sidebar-w', width + 'px');
+      }
+    } catch (_) {}
+  </script>
+  <link rel="preload" as="fetch" href="../shared/apps.json?v=2.7.0" crossorigin>
+
   <!-- Fonts & Shared T3 UI -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
   <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.6.0">
-  <link rel="stylesheet" href="styles.css?v=2.6.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.7.0">
+  <link rel="stylesheet" href="styles.css?v=2.7.0">
 
   <!-- pdf.js & pdf-lib (deferred for non-blocking FCP) -->
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
   <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 </head>
-<body data-app-name="N-in-1 PDF" data-app-version="2.6.0">
+<body data-app-name="N-in-1 PDF" data-app-version="2.7.0">
   <!-- Loading Overlay -->
   <div id="loading-overlay" class="loading-overlay hidden" role="status" aria-live="polite">
     <div class="loading-card">
@@ -64,7 +74,7 @@
 
     <!-- Main Workspace -->
     <main class="t3-main">
-      <header class="t3-topbar">
+      <header class="t3-topbar n1-editor-topbar">
         <div class="t3-topbar-left">
           <button type="button" class="t3-icon-btn" data-t3-sidebar-toggle aria-label="サイドバーを開閉" title="サイドバーを開閉">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></svg>
@@ -91,17 +101,17 @@
             <button type="button" id="btn-preview-zoom-in" title="拡大" aria-label="プレビュー拡大">+</button>
           </div>
 
-          <button type="button" id="btn-open-file" class="t3-btn t3-btn-sm">
+          <button type="button" id="btn-open-file" class="t3-btn t3-btn-sm" aria-label="PDFを開く">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14.5 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7.5L14.5 2z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="18" x2="12" y2="12"/><line x1="9" y1="15" x2="15" y2="15"/></svg>
             <span id="btn-open-file-label">PDFを開く</span>
           </button>
 
-          <button type="button" id="btn-clear-all" class="t3-btn t3-btn-sm n1-clear-btn" disabled title="読み込み済みのPDFとキャッシュをクリア">
+          <button type="button" id="btn-clear-all" class="t3-btn t3-btn-sm n1-clear-btn" aria-label="クリア" disabled title="読み込み済みのPDFとキャッシュをクリア">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/></svg>
             <span>クリア</span>
           </button>
 
-          <button type="button" id="btn-export-top" class="t3-btn t3-btn-primary t3-btn-sm" disabled>
+          <button type="button" id="btn-export-top" class="t3-btn t3-btn-primary t3-btn-sm" aria-label="PDF出力" disabled>
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
             <span>PDF出力</span>
           </button>
@@ -140,6 +150,16 @@
 
         <!-- Docked Right Side Explorer Drawer (open by default on desktop) -->
         <aside id="pdfRightDrawer" class="t3-right-drawer n1-explorer-drawer" aria-label="エクスプローラー・出力サマリー">
+          <script>
+            if (matchMedia('(max-width: 960px)').matches) {
+              const drawer = document.currentScript.parentElement;
+              drawer.classList.add('collapsed');
+              drawer.inert = true;
+              const toggle = document.querySelector('[data-t3-drawer-toggle="pdfRightDrawer"]');
+              toggle.classList.remove('active');
+              toggle.setAttribute('aria-expanded', 'false');
+            }
+          </script>
           <div class="t3-right-drawer-head">
             <div class="t3-panel-tabs" data-t3-tabs role="tablist">
               <button type="button" class="t3-panel-tab active" data-tab-target="tabExplorer" role="tab" aria-selected="true">
@@ -427,9 +447,10 @@
             <button type="button" class="t3-help-btn" data-t3-help-title="ページ範囲の指定" data-t3-help="出力したいページ番号をカンマやハイフンで指定できます（例: 1-8, 10）。空欄にすると全ページが出力されます。" aria-label="ページ範囲の説明">?</button>
           </span>
           <div class="t3-pop-ctrl">
-            <input type="text" id="page-range-input" class="t3-input" style="width: 140px;" placeholder="例: 1-8, 10 (全頁)">
+            <input type="text" id="page-range-input" aria-describedby="page-range-error" class="t3-input" style="width: 140px;" placeholder="例: 1-8, 10 (全頁)">
           </div>
         </div>
+        <p id="page-range-error" class="n1-range-error" role="status" aria-live="polite" hidden></p>
 
         <div class="t3-pop-row">
           <span class="t3-pop-row-label">
@@ -446,6 +467,10 @@
             </select>
           </div>
         </div>
+        <label class="t3-pop-row n1-page-number-option">
+          <span>出力ページ番号</span>
+          <input type="checkbox" id="print-page-numbers">
+        </label>
       </div>
 
       <!-- Section 4: Presets -->
@@ -503,9 +528,9 @@
     </div>
   </template>
 
-  <script defer src="../shared/t3-ui.js?v=2.6.0"></script>
-  <script defer src="explorer-model.js?v=2.6.0"></script>
-  <script defer src="explorer-ui.js?v=2.6.0"></script>
-  <script defer src="script.js?v=2.6.0"></script>
+  <script defer src="../shared/t3-ui.js?v=2.7.0"></script>
+  <script defer src="explorer-model.js?v=2.7.0"></script>
+  <script defer src="explorer-ui.js?v=2.7.0"></script>
+  <script defer src="script.js?v=2.7.0"></script>
 </body>
 </html>

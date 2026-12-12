@@ -226,16 +226,16 @@
 }
 
 .t3-btn-primary {
-  background: var(--t3-accent);
-  border-color: var(--t3-accent);
+  background: var(--t3-accent-solid, var(--t3-accent));
+  border-color: var(--t3-accent-solid, var(--t3-accent));
   color: #ffffff;
   font-weight: 600;
   box-shadow: 0 1px 2px rgba(37, 99, 235, 0.28);
 }
 
 .t3-btn-primary:hover:not(:disabled) {
-  background: var(--t3-accent-hover);
-  border-color: var(--t3-accent-hover);
+  background: var(--t3-accent-solid-hover, var(--t3-accent-hover));
+  border-color: var(--t3-accent-solid-hover, var(--t3-accent-hover));
   color: #ffffff;
 }
 
@@ -473,63 +473,12 @@
 /* ==========================================================================
    Number Stepper (- | 300 | +) & Form Controls
    ========================================================================== */
-.t3-stepper-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.t3-stepper {
-  display: inline-flex;
-  align-items: center;
-  height: 32px;
-  border-radius: var(--t3-radius-md);
-  border: 1px solid var(--t3-border);
-  background: var(--t3-surface);
-  overflow: hidden;
-  box-shadow: var(--t3-shadow-xs);
-}
-
-.t3-stepper-btn {
-  width: 30px;
-  height: 100%;
-  border: none;
-  background: transparent;
-  color: var(--t3-text-secondary);
-  font-size: 15px;
-  font-weight: 500;
-  cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  transition: background-color 0.1s, color 0.1s;
-}
-.t3-stepper-btn:hover {
-  background: var(--t3-surface-hover);
-  color: var(--t3-text);
-}
-
-.t3-stepper input[type="number"] {
-  width: 56px;
-  height: 100%;
-  border: none;
-  background: transparent;
-  text-align: center;
-  font-size: 13px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  outline: none;
-  -moz-appearance: textfield;
-}
+/* (.t3-stepper-wrap / .t3-stepper / .t3-stepper-btn / number input: see the
+   unified "Pixel-Aligned Steppers" block below) */
 .t3-stepper input[type="number"]::-webkit-outer-spin-button,
 .t3-stepper input[type="number"]::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
-}
-
-.t3-stepper-unit {
-  font-size: 12px;
-  color: var(--t3-text-muted);
 }
 
 .t3-select,
@@ -616,7 +565,7 @@
   font-size: 11px;
   font-weight: 500;
   line-height: 1;
-  box-shadow: 0 1px 0 var(--t3-border);
+  box-shadow: 0 1px 0 var(--t3-border-strong);
 }
 
 .t3-badge {
@@ -636,19 +585,19 @@
 .t3-badge-accent {
   background: var(--t3-accent-soft);
   border-color: transparent;
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
 }
 
 .t3-badge-success {
   background: var(--t3-success-soft);
   border-color: transparent;
-  color: var(--t3-success);
+  color: var(--t3-success-text, var(--t3-success));
 }
 
 .t3-badge-warn {
   background: var(--t3-warn-soft);
   border-color: transparent;
-  color: var(--t3-warn);
+  color: var(--t3-warn-text, var(--t3-warn));
 }
 
 .t3-dot-canvas {
@@ -753,7 +702,7 @@
 .t3-drop-pill svg {
   width: 17px;
   height: 17px;
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
 }
 
 /* ==========================================================================
@@ -882,41 +831,11 @@
   justify-content: space-between;
 }
 
-.t3-pop-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  min-height: 32px;
-  padding: 3px 0;
-}
-
-.t3-pop-row-label {
-  font-size: 12.5px;
-  color: var(--t3-text-secondary);
-  font-weight: 500;
-  white-space: nowrap;
-}
-
 .t3-pop-row .t3-select,
 .t3-pop-row .t3-input {
   height: 28px;
   font-size: 12.5px;
   padding: 0 8px;
-}
-
-.t3-pop-row .t3-stepper {
-  height: 28px;
-}
-
-.t3-pop-row .t3-stepper button {
-  width: 26px;
-  height: 26px;
-}
-
-.t3-pop-row .t3-stepper input {
-  width: 44px;
-  font-size: 12.5px;
 }
 
 .t3-pop-action-row {
@@ -1021,6 +940,10 @@
 .t3-modal {
   width: 100%;
   max-width: 460px;
+  max-height: calc(100vh - 32px);
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
   border-radius: 16px;
   border: 1px solid var(--t3-border);
   background: var(--t3-surface);
@@ -1030,6 +953,7 @@
 }
 
 .t3-modal-head {
+  flex: 0 0 auto;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -1049,12 +973,14 @@
   display: flex;
   flex-direction: column;
   gap: 14px;
-  max-height: min(74vh, 560px);
-  max-height: min(74dvh, 560px);
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .t3-modal-foot {
+  flex: 0 0 auto;
   padding: 12px 18px;
   border-top: 1px solid var(--t3-border-subtle);
   display: flex;
@@ -1072,7 +998,7 @@
 }
 
 /* ==========================================================================
-   v2.2.0 Unified Design System:
+   v2.7.0 Unified Design System:
    - Monochrome Solid Brand/App Icons
    - Pixel-Aligned Steppers & Units across all apps
    - Settings Modal canonical row layout
@@ -1206,9 +1132,14 @@
 }
 
 /* Settings Modal Canonical Rows */
+.t3-modal-body > * {
+  flex-shrink: 0;
+}
+
 .t3-modal-body .t3-card {
   padding: 0;
   overflow: hidden;
+  flex-shrink: 0;
 }
 
 .t3-modal-body .t3-setting-row-inline {
@@ -1235,17 +1166,22 @@
   gap: 6px;
 }
 
-/* Unified `?` Beginner Help Button & Floating Tooltip */
+/* Unified `?` Beginner Help Button & Floating Tooltip
+   24x24 hit area (WCAG 2.5.8) with a compact 16px visual; negative margin keeps layout footprint. */
 .t3-help-btn {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 16px;
-  height: 16px;
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  margin: -4px;
   padding: 0;
   border-radius: 50%;
-  border: 1px solid var(--t3-border-strong);
-  background: var(--t3-surface);
+  border: 0;
+  background: transparent;
   color: var(--t3-text-muted);
   font-family: var(--t3-font-sans);
   font-size: 10px;
@@ -1253,16 +1189,40 @@
   line-height: 1;
   cursor: pointer;
   flex-shrink: 0;
-  transition: border-color 0.12s, color 0.12s, background-color 0.12s;
+  transition: color 0.12s;
+}
+
+.t3-help-btn::before {
+  content: '';
+  position: absolute;
+  top: 4px;
+  left: 4px;
+  width: 16px;
+  height: 16px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  border: 1px solid var(--t3-border-strong);
+  background: var(--t3-surface);
+  z-index: -1;
+  transition: border-color 0.12s, background-color 0.12s;
 }
 
 .t3-help-btn:hover,
 .t3-help-btn:focus-visible,
 .t3-help-btn[aria-expanded="true"] {
-  border-color: var(--t3-accent);
-  color: var(--t3-accent);
-  background: var(--t3-accent-soft);
+  color: var(--t3-accent-text, var(--t3-accent));
   outline: none;
+}
+
+.t3-help-btn:hover::before,
+.t3-help-btn:focus-visible::before,
+.t3-help-btn[aria-expanded="true"]::before {
+  border-color: var(--t3-accent);
+  background: var(--t3-accent-soft);
+}
+
+.t3-help-btn:focus-visible::before {
+  box-shadow: 0 0 0 3px var(--t3-accent-ring);
 }
 
 .t3-help-tooltip {
@@ -1743,4 +1703,79 @@
 .t3-exp-row:hover .t3-exp-meta.hide-on-hover,
 .t3-exp-row:focus-within .t3-exp-meta.hide-on-hover {
   display: none;
+}
+
+/* ==========================================================================
+   v2.7.0 Additions: skip link, sr-only, portal list panel, focus & confirm UI
+   ========================================================================== */
+.t3-skip-link {
+  position: fixed;
+  top: 8px;
+  left: 8px;
+  z-index: 1200;
+  padding: 8px 14px;
+  border-radius: var(--t3-radius-md);
+  background: var(--t3-text);
+  color: var(--t3-bg);
+  font-size: 13px;
+  font-weight: 600;
+  text-decoration: none;
+  transform: translateY(-200%);
+  transition: transform 0.12s ease;
+}
+.t3-skip-link:focus,
+.t3-skip-link:focus-visible {
+  transform: translateY(0);
+  outline: 2px solid var(--t3-accent);
+  outline-offset: 2px;
+}
+
+.t3-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Portal card list acts as the tabpanel of the category tabs */
+.portal-list {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+.portal-list:focus-visible {
+  outline: none;
+}
+
+/* Shared keyboard focus ring */
+:where(a, button, [tabindex]):focus-visible,
+.t3-nav-item:focus-visible,
+.t3-icon-btn:focus-visible,
+.t3-btn:focus-visible,
+.tool-card:focus-visible,
+.t3-version-pill:focus-visible {
+  outline: 2px solid var(--t3-accent);
+  outline-offset: 2px;
+}
+.t3-seg-btn:focus-visible {
+  outline-offset: -2px;
+}
+
+/* Two-step destructive confirmation (inline) */
+.t3-btn-danger.is-confirming {
+  background: #b91c1c;
+  border-color: #b91c1c;
+  color: #ffffff;
+}
+.t3-setting-note {
+  display: block;
+  margin-top: 4px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--t3-text-muted);
 }

@@ -7,24 +7,35 @@
   <link rel="icon" type="image/svg+xml" href="../shared/icons/favicon-tiff.svg">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="preload" href="../shared/apps.json?v=2.7.0" as="fetch" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
+  <noscript><link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+JP:wght@400;500;600;700&display=swap" rel="stylesheet"></noscript>
+
+  <!-- No-flash init: theme, saved sidebar width, and right-drawer default state (no post-load layout shift) -->
   <script>
     (function () {
+      var root = document.documentElement;
       try {
         var mode = localStorage.getItem('konlab-theme') || 'system';
         var resolved = (mode === 'light' || mode === 'dark')
           ? mode
           : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-        document.documentElement.setAttribute('data-theme', resolved);
-        document.documentElement.setAttribute('data-theme-mode', mode);
+        root.setAttribute('data-theme', resolved);
+        root.setAttribute('data-theme-mode', mode);
       } catch (_) {}
+      try {
+        var sw = parseInt(localStorage.getItem('t3-sidebar-width') || '', 10);
+        if (isFinite(sw) && sw >= 192 && sw <= 400) root.style.setProperty('--t3-sidebar-w', sw + 'px');
+      } catch (_) {}
+      // Narrow viewports start with the right drawer collapsed; decide it before first paint.
+      if (window.innerWidth <= 1024) root.classList.add('ta-init-drawer-collapsed');
     })();
   </script>
-  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.6.0">
-  <link rel="stylesheet" href="style.css?v=2.6.0">
+  <link rel="stylesheet" href="../shared/t3-ui.css?v=2.7.0">
+  <link rel="stylesheet" href="style.css?v=2.7.0">
   <script src="https://cdn.jsdelivr.net/npm/utif@3.1.0/UTIF.min.js" defer crossorigin="anonymous"></script>
 </head>
-<body data-app-name="TIFF アノテーター" data-app-version="2.6.0">
+<body data-app-name="TIFF アノテーター" data-app-version="2.7.0">
   <!-- Hidden global file input -->
   <input type="file" id="file-input" accept=".tif,.tiff,.png,.jpg,.jpeg,.webp,image/*" multiple hidden>
 
@@ -157,6 +168,10 @@
 
         <!-- Docked Right Side Tab Drawer -->
         <aside id="tiffRightDrawer" class="t3-right-drawer" aria-label="インスペクタパネル">
+          <script>
+            // Apply the collapsed default synchronously (before first paint) to avoid a post-load layout shift.
+            if (window.innerWidth <= 1024) document.getElementById('tiffRightDrawer').classList.add('collapsed');
+          </script>
           <div class="t3-right-drawer-head">
             <div class="t3-segmented t3-segmented-block" data-t3-tabs role="tablist" aria-label="パネルタブ">
               <button type="button" class="t3-seg-btn active" data-tab-target="tabImages" role="tab">
@@ -219,14 +234,14 @@
               </div>
 
               <div class="ta-stats-export-bar">
-                <button type="button" id="stats-export-csv-btn" class="t3-btn t3-btn-block" disabled>
+                <button type="button" id="stats-export-csv-btn" class="t3-btn t3-btn-block" disabled title="画像×クラス別の件数・割合の集計表をCSVで書き出します" aria-label="集計CSV出力（画像×クラス別の件数・割合）">
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                     <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
                     <polyline points="14 2 14 8 20 8"/>
                     <line x1="8" y1="13" x2="16" y2="13"/>
                     <line x1="8" y1="17" x2="16" y2="17"/>
                   </svg>
-                  <span>CSV出力</span>
+                  <span>集計CSV出力</span>
                 </button>
                 <button type="button" id="stats-export-jpg-btn" class="t3-btn t3-btn-primary t3-btn-block" disabled>
                   <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -259,7 +274,7 @@
                 <div class="ta-add-class-body">
                   <div class="ta-add-class-row">
                     <label class="ta-color-picker-wrap" title="カラーを選択">
-                      <input type="color" id="new-color-picker" value="#a855f7">
+                      <input type="color" id="new-color-picker" value="#a855f7" aria-label="新しいクラスの色">
                     </label>
                     <input type="text" id="new-class-name" class="t3-input ta-class-name-input" placeholder="クラス名（省略可）" maxlength="32" aria-label="新規クラス名">
                     <button type="button" id="confirm-add-color-btn" class="t3-btn t3-btn-primary t3-btn-sm">追加</button>
@@ -393,7 +408,7 @@
         <div class="t3-pop-row">
           <div class="t3-pop-row-label">
             <label for="opt-show-labels">番号・ラベル表示</label>
-            <button type="button" class="t3-help-btn" data-t3-help-title="番号・ラベル表示" data-t3-help="各マーカーの横にクラスごとの連番を表示します。密集した領域を見やすくしたいときはオフにできます。" aria-label="番号・ラベル表示の説明">?</button>
+            <button type="button" class="t3-help-btn" data-t3-help-title="番号・ラベル表示" data-t3-help="各クラスの最後に追加したマーカーの横に、そのクラスの現在の合計件数を表示します。密集した領域を見やすくしたいときはオフにできます。" aria-label="番号・ラベル表示の説明">?</button>
           </div>
           <div class="t3-pop-ctrl">
             <label class="t3-switch">
@@ -461,15 +476,15 @@
           <span>JPEG一括出力</span>
         </button>
 
-        <button type="button" id="pop-export-csv-btn" class="t3-pop-action-row">
+        <button type="button" id="pop-export-csv-btn" class="t3-pop-action-row" title="画像×クラス別の件数・割合の集計表をCSVで書き出します">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="8" y1="13" x2="16" y2="13"/><line x1="8" y1="17" x2="16" y2="17"/></svg>
-          <span>CSV出力</span>
+          <span>集計CSV出力（件数・割合）</span>
         </button>
       </div>
     </div>
   </div>
 
-  <script src="../shared/t3-ui.js?v=2.6.0"></script>
-  <script defer src="script.js?v=2.6.0"></script>
+  <script src="../shared/t3-ui.js?v=2.7.0"></script>
+  <script defer src="script.js?v=2.7.0"></script>
 </body>
 </html>

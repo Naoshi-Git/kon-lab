@@ -1,11 +1,10 @@
 /* App-scoped styles (isolated in @layer app above T3 base/layout/components) */
 @layer app {
 /* ==========================================================================
-   TIFF Annotator v2.2.0 — Component Styles (Built on Web Tools Unified T3 UI v2.2.0)
+   TIFF Annotator v2.7.0 — Component Styles (Built on Web Tools Unified T3 UI v2.7.0)
    ========================================================================== */
 
 :root {
-  --t3-sidebar-w: 248px;
   --t3-header-h: var(--t3-topbar-h, 52px);
   --t3-bg-sidebar: var(--t3-sidebar-bg);
   --t3-right-drawer-w: 312px;
@@ -190,7 +189,7 @@
 }
 
 .ta-quick-pill.active .ta-quick-pill-count {
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
 }
 
 .ta-coords-pill {
@@ -235,7 +234,13 @@
 
 /* Keep toasts above bottom dock */
 .t3-toast-container {
-  bottom: 60px;
+  bottom: 108px;
+}
+
+/* Initial right-drawer state is decided before first paint (see <head> script):
+   no width animation while the page boots, so there is no layout shift. */
+html.ta-init-drawer-collapsed .t3-right-drawer {
+  transition: none !important;
 }
 
 /* ==========================================================================
@@ -258,7 +263,7 @@
 
 .t3-seg-btn.active .ta-tab-count {
   background: var(--t3-accent-soft);
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
 }
 
 .ta-pane-head {
@@ -372,8 +377,8 @@
 }
 
 .ta-file-item.active .ta-file-count {
-  background: var(--t3-accent);
-  border-color: var(--t3-accent);
+  background: var(--t3-accent-solid, var(--t3-accent));
+  border-color: var(--t3-accent-solid, var(--t3-accent));
   color: #ffffff;
 }
 
@@ -663,7 +668,7 @@
 }
 
 .ta-mini-icon-btn.active {
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
   background: var(--t3-surface);
 }
 
@@ -818,10 +823,11 @@
   .ta-topbar-label-hide {
     display: none !important;
   }
+  /* Stack the class dock above the floating zoom bar (zoom bar is ~34px tall at bottom: 10px) */
   .ta-quick-dock {
     left: 10px;
-    bottom: 10px;
-    right: 146px;
+    right: 10px;
+    bottom: 54px;
   }
   .ta-coords-pill {
     display: none;

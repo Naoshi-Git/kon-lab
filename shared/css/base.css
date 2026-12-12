@@ -30,7 +30,7 @@ button, input, select, textarea {
 }
 
 a {
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
   text-decoration: none;
 }
 
@@ -64,4 +64,16 @@ code {
 
 .hidden {
   display: none !important;
+}
+
+/* Respect the user's reduced-motion preference */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0s !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    scroll-behavior: auto !important;
+  }
 }

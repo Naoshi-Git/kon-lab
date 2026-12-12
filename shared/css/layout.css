@@ -33,6 +33,14 @@
   border-right-color: transparent;
 }
 
+/* Scrollable content area for simple pages (Portal etc.) */
+.t3-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
 .t3-sidebar-header {
   height: var(--t3-topbar-h);
   min-height: var(--t3-topbar-h);
@@ -128,14 +136,32 @@
 
 .t3-topbar-left {
   flex: 1 1 auto;
+  min-width: 40px; /* never let the sidebar toggle be squeezed out */
   overflow: hidden;
 }
 
+/* Keep focus rings visible on wide screens; allow horizontal scroll only on narrow widths.
+   Note: never place overflow-dependent dropdowns directly inside .t3-topbar-right below 1120px. */
 .t3-topbar-right {
-  flex: 0 0 auto;
+  flex: 0 1 auto;
+  max-width: calc(100% - 48px);
+  overflow: visible;
+}
+@media (max-width: 1120px) {
+  .t3-topbar-right {
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding-block: 4px;
+    margin-block: -4px;
+    scrollbar-width: none;
+  }
+  .t3-topbar-right::-webkit-scrollbar {
+    display: none;
+  }
 }
 
 .t3-topbar-left > .t3-icon-btn,
+.t3-topbar-left > [data-t3-sidebar-toggle],
 .t3-topbar-right > .t3-icon-btn,
 .t3-topbar .t3-header-icon-group {
   flex-shrink: 0;
@@ -168,7 +194,7 @@
   color: var(--t3-text);
 }
 .t3-breadcrumb-sep {
-  color: var(--t3-border-strong);
+  color: var(--t3-text-muted);
   user-select: none;
 }
 .t3-breadcrumb-current {
@@ -185,7 +211,8 @@
 }
 
 @media (max-width: 860px) {
-  .t3-sidebar {
+  .t3-sidebar,
+  .t3-sidebar.collapsed {
     position: fixed;
     top: 0;
     left: 0;
@@ -195,7 +222,11 @@
     transform: translateX(-100%);
     box-shadow: var(--t3-shadow-lg);
   }
-  .t3-sidebar.mobile-open {
+  .t3-sidebar.collapsed {
+    border-right-color: var(--t3-border);
+  }
+  .t3-sidebar.mobile-open,
+  .t3-sidebar.collapsed.mobile-open {
     transform: translateX(0);
   }
   .t3-sidebar-backdrop.visible {
@@ -283,7 +314,7 @@
   background: var(--t3-surface);
   color: var(--t3-text-muted);
   font-family: var(--t3-font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 500;
   letter-spacing: 0.01em;
   cursor: pointer;
@@ -307,7 +338,7 @@
 
 .t3-icon-btn.active {
   background: var(--t3-accent-soft);
-  color: var(--t3-accent);
+  color: var(--t3-accent-text, var(--t3-accent));
 }
 
 /* Workspace body wrapper that hosts canvas + docked right drawer */
@@ -433,14 +464,46 @@ body.t3-drawer-resizing .t3-floating-popover {
   }
 }
 
+/* Backdrop for the right drawer when it overlays the stage (<=960px) */
+.t3-right-drawer-backdrop {
+  display: none;
+  position: fixed;
+  top: var(--t3-topbar-h, 52px);
+  right: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--t3-overlay-bg);
+  z-index: 50;
+}
+@media (max-width: 960px) {
+  .t3-right-drawer-backdrop.visible {
+    display: block;
+  }
+}
+
 /* ==========================================================================
-   Container-Responsive Topbar (adapts to left/right side panel open & resize)
+   Topbar self-adaptation.
+   A container query can never style its own container, so the topbar's own
+   padding/gap is handled by viewport media queries; descendants keep using
+   the @container rules below (they react to side-panel open/resize too).
    ========================================================================== */
-@container t3-topbar (max-width: 640px) {
+@media (max-width: 640px) {
   .t3-topbar {
     padding: 0 10px;
     gap: 8px;
   }
+}
+@media (max-width: 480px) {
+  .t3-topbar {
+    padding: 0 8px;
+    gap: 6px;
+  }
+}
+
+/* ==========================================================================
+   Container-Responsive Topbar (adapts to left/right side panel open & resize)
+   ========================================================================== */
+@container t3-topbar (max-width: 640px) {
   .t3-topbar-left,
   .t3-topbar-right {
     gap: 6px;
@@ -456,10 +519,6 @@ body.t3-drawer-resizing .t3-floating-popover {
 }
 
 @container t3-topbar (max-width: 480px) {
-  .t3-topbar {
-    padding: 0 8px;
-    gap: 6px;
-  }
   .t3-topbar-right {
     gap: 4px;
   }
